@@ -85,28 +85,43 @@ h1, h2, h3, p { margin: 0; }
 .icon-btn { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; color: var(--muted); margin-right: -10px; }
 .icon-btn:active { background: var(--accent-soft); }
 
-/* ---------- the night (ring) ---------- */
+/* ---------- the night: top choice, then the ring ---------- */
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .night { text-align: center; padding-top: 6px; }
-.night-title { font-size: 15px; font-weight: 500; color: var(--muted); }
-.night-sub { font-size: 15px; color: var(--muted); margin-top: 2px; min-height: 22px; }
-.dial { width: min(100%, 340px); aspect-ratio: 1; margin: 8px auto 0; }
+.modes { display: inline-grid; grid-template-columns: 1fr 1fr; padding: 3px; border-radius: 13px; background: var(--surface); border: 1px solid var(--line); width: min(100%, 300px); }
+.mode { min-height: 40px; border-radius: 10px; font-size: 15px; color: var(--muted); padding: 0 10px; }
+.mode[aria-checked="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 500; }
+/* The time is drawn in the app's own type (24-hour everywhere); the phone's own time picker
+   sits invisibly on top of it, so a tap opens the usual wheel or clock. */
+.pick { position: relative; display: inline-block; margin-top: 8px; padding: 0 6px 2px; border-bottom: 1px dashed var(--line); border-radius: 0; }
+.pick-show { display: block; font: 300 54px/1.15 var(--font); letter-spacing: -0.01em; font-variant-numeric: tabular-nums; color: var(--text); }
+.pick input[type="time"] {
+  position: absolute; inset: 0; width: 100%; height: 100%; min-width: 0; min-height: 0;
+  opacity: 0; font-size: 16px; border: 0; padding: 0; margin: 0; cursor: pointer; background: transparent; color: transparent;
+}
+.pick:focus-within { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 10px; }
+.night-sub { font-size: 15px; color: var(--muted); margin-top: 6px; min-height: 22px; }
+.night .text-btn { margin-top: 0; min-height: 36px; font-size: 14px; }
+.dial { width: min(100%, 330px); aspect-ratio: 1; margin: 2px auto 0; }
 .dial-svg { width: 100%; height: 100%; display: block; overflow: visible; }
-.d-grid { fill: none; stroke: var(--grid); stroke-width: 1; }
+.d-track { fill: none; stroke: var(--grid); stroke-width: 14; }
 .d-tick { stroke: var(--line); stroke-width: 1.2; }
-.d-tick-major { stroke: var(--faint); stroke-width: 1.6; }
-.d-hour { fill: var(--faint); font: 400 11px var(--font); }
-.d-latency { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 0.1 4.5; stroke-linecap: round; opacity: 0.8; }
-.d-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.d-rem { fill: none; stroke: var(--accent); stroke-width: 5; stroke-linecap: round; }
-.d-cycle { stroke: var(--muted); stroke-width: 1.4; }
+.d-tick-major { stroke: var(--faint); stroke-width: 1.8; }
+.d-latency { fill: none; stroke: var(--accent); stroke-width: 4; stroke-dasharray: 0.1 7; stroke-linecap: round; }
+.d-arc { fill: none; stroke: var(--accent); stroke-width: 14; stroke-linecap: round; }
 .d-bed { fill: var(--accent); }
-.d-wake { fill: var(--bg); stroke: var(--accent); stroke-width: 2; }
 .d-now { fill: var(--text); }
+.d-end { fill: var(--text); font: 400 14px var(--font); font-variant-numeric: tabular-nums; }
 .d-small { fill: var(--muted); font: 400 13px var(--font); }
 .d-big { fill: var(--text); font: 300 50px var(--font); letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
-.is-drawing .d-line { stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw 1.4s cubic-bezier(0.4, 0, 0.2, 1) 0.15s forwards; }
-.is-drawing .d-rem, .is-drawing .d-cycle, .is-drawing .d-wake { opacity: 0; animation: appear 0.5s ease 1.3s forwards; }
-@keyframes draw { to { stroke-dashoffset: 0; } }
+/* One moment of motion: the cycles appear one after another. */
+.is-drawing .d-arc { opacity: 0; animation: appear 0.35s ease forwards; }
+.is-drawing .d-arc-1 { animation-delay: 0.05s; }
+.is-drawing .d-arc-2 { animation-delay: 0.17s; }
+.is-drawing .d-arc-3 { animation-delay: 0.29s; }
+.is-drawing .d-arc-4 { animation-delay: 0.41s; }
+.is-drawing .d-arc-5 { animation-delay: 0.53s; }
+.is-drawing .d-arc-6 { animation-delay: 0.65s; }
 @keyframes appear { to { opacity: 1; } }
 
 .cycles { display: inline-grid; grid-template-columns: repeat(3, 88px); gap: 0; margin-top: 10px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface); }
@@ -240,7 +255,6 @@ input[type="time"] {
   .now-head { font-size: 18px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .is-drawing .d-line { animation: none; stroke-dashoffset: 0; }
-  .is-drawing .d-rem, .is-drawing .d-cycle, .is-drawing .d-wake { animation: none; opacity: 1; }
+  .is-drawing .d-arc { animation: none; opacity: 1; }
   .sheet { animation: none; }
 }

@@ -1,13 +1,14 @@
 // Ninety: screens, sheets, settings, first launch, install and update buttons.
 import {
-  DEFAULTS, LIMITS, clean, planFor, bedtimes, moment, steps, wakeGap, wakeTimesFromNow, naps,
+  DEFAULTS, LIMITS, clean, planFor, planTonight, resolveTonight, options, defaultBedTime, moment, steps, wakeGap, naps,
   hm, dur, left, dayName, toMinutes,
 } from './plan.js';
 import { dialSVG } from './dial.js';
 import { GUIDE } from './guide.js';
 
-const APP_VERSION = 1; // also in version.json and the cache name in sw.js: bump all three together
+const APP_VERSION = 2; // also in version.json and the cache name in sw.js: bump all three together
 const KEY = 'ninety.settings'; // every key starts with "ninety": all his apps share one web address
+const TONIGHT_KEY = 'ninety.tonight'; // a wake-up or bedtime picked at the top, for tonight only
 
 const $ = (id) => document.getElementById(id);
 const root = document.documentElement;
@@ -45,6 +46,21 @@ function save() {
   try { localStorage.setItem(KEY, JSON.stringify({ ...S, setup: setupDone })); } catch { /* storage full or blocked */ }
 }
 
+// Tonight only: { mode: 'wake' | 'bed', time: 'HH:MM', setAt: ms }. Ends once its wake-up has passed.
+let O = null;
+function loadTonight() {
+  try { O = JSON.parse(localStorage.getItem(TONIGHT_KEY) || 'null'); } catch { O = null; }
+}
+function setTonight(o) {
+  O = o;
+  try { if (o) localStorage.setItem(TONIGHT_KEY, JSON.stringify(o)); else localStorage.removeItem(TONIGHT_KEY); } catch { /* ignore */ }
+}
+/** The picked time if it still applies; drops it once it has ended. */
+function tonight(t) {
+  if (O && !resolveTonight(t, S, O)) setTonight(null);
+  return O;
+}
+
 // ---------- time (a ?now=2026-12-11T21:30 address is for testing) ----------
 const fixedNow = (() => {
   const q = /[?&]now=([0-9T:-]+)/.exec(location.search);
@@ -58,31 +74,49 @@ const now = () => (fixedNow ? new Date(+fixedNow + (Date.now() - startedAt)) : n
 // ---------- home ----------
 const STEP_LABEL = { coffee: 'Last coffee', meal: 'Last big meal', dim: 'Lights and screens down', bed: 'Lights out', wake: 'Wake up' };
 const STEP_WHY = { coffee: 'coffee', meal: 'meal', dim: 'dim', bed: 'bed', wake: 'wake' };
-const ctx = (t = now()) => ({ s: S, p: planFor(t, S), gap: wakeGap(S) });
+const ctx = (t = now()) => ({ s: S, p: planTonight(t, S, tonight(t)), gap: wakeGap(S) });
 
 let lastKey = '';
 function render({ animate = false, force = false } = {}) {
   const t = now();
-  const key = `${t.getHours()}:${t.getMinutes()}|${JSON.stringify(S)}`;
+  const o = tonight(t);
+  const key = `${t.getHours()}:${t.getMinutes()}|${JSON.stringify(S)}|${JSON.stringify(o)}`;
   if (!force && key === lastKey) return;
   lastKey = key;
-  const p = planFor(t, S);
+  const p = planTonight(t, S, o);
+  const bedMode = p.mode === 'bed';
+  const usual = planFor(t, S);
+
+  // Top choice: Wake up at / Go to bed at, and the time field (not redrawn while in use).
+  $('mode-wake').setAttribute('aria-checked', String(!bedMode));
+  $('mode-bed').setAttribute('aria-checked', String(bedMode));
+  $('pick-label').textContent = bedMode ? 'Bedtime' : 'Wake-up time';
+  const pick = $('pick');
+  if (document.activeElement !== pick) pick.value = hm(bedMode ? p.bed : p.wake);
+  $('pick-show').textContent = toMinutes(pick.value) != null ? pick.value : hm(bedMode ? p.bed : p.wake);
 
   // Which night, in words: named after the evening before the wake-up.
   const eve = new Date(p.wake.getTime() - 12 * 3600e3);
-  $('night-sub').textContent = `${dayName(eve)} night, up ${dayName(p.wake)}${p.weekend ? ' (weekend time)' : ''}`;
+  const night = `${dayName(eve)} night`;
+  $('night-sub').textContent = p.mode === 'usual'
+    ? `${night}, up ${dayName(p.wake)}${p.weekend ? ' (weekend time)' : ''}`
+    : `${night}, tonight only`;
+  const back = $('btn-usual');
+  back.hidden = p.mode === 'usual';
+  back.textContent = `Back to your usual wake-up (${hm(usual.wake)})`;
 
-  $('dial').innerHTML = dialSVG(p, S, t, { animate: animate && !matchMedia('(prefers-reduced-motion: reduce)').matches });
+  $('dial').innerHTML = dialSVG(p, S, t, { mode: bedMode ? 'bed' : 'wake', animate: animate && !matchMedia('(prefers-reduced-motion: reduce)').matches });
 
-  // Cycle buttons, each with its bedtime.
+  // Cycle buttons: with a wake-up, each shows its bedtime; with a bedtime, its wake-up.
   const cy = $('cycles'); cy.textContent = '';
-  for (const o of bedtimes(t, S)) {
-    const on = o.cycles === S.cycles;
+  for (const op of options(t, S, o)) {
+    const on = op.cycles === S.cycles;
+    const shown = bedMode ? op.wake : op.bed;
     cy.append(h('button', {
       class: 'cycle-opt', type: 'button', role: 'radio', 'aria-checked': String(on),
-      'aria-label': `${o.cycles} cycles, lights out at ${hm(o.bed)}`,
-      onclick: () => { if (S.cycles !== o.cycles) { S.cycles = o.cycles; save(); render({ animate: true, force: true }); } },
-    }, h('span', { class: 'n', text: `${o.cycles}` }), h('span', { class: 't', text: hm(o.bed) })));
+      'aria-label': bedMode ? `${op.cycles} cycles, wake up at ${hm(shown)}` : `${op.cycles} cycles, lights out at ${hm(shown)}`,
+      onclick: () => { if (S.cycles !== op.cycles) { S.cycles = op.cycles; save(); render({ animate: true, force: true }); } },
+    }, h('span', { class: 'n', text: `${op.cycles}` }), h('span', { class: 't', text: hm(shown) })));
   }
   $('cycles-sum').textContent = `${p.cycles} cycles: ${dur(p.sleepMin)} asleep, ${dur(p.sleepMin + S.latencyMin)} in bed`;
 
@@ -114,7 +148,7 @@ function render({ animate = false, force = false } = {}) {
 }
 
 function renderNow(t) {
-  const m = moment(t, S); const p = m.plan;
+  const m = moment(t, S, tonight(t)); const p = m.plan;
   const card = $('now'); card.textContent = '';
   const parts = {
     morning: ['sun', 'Get some daylight this morning', `Light early in the day helps you feel sleepy on time tonight. Last coffee by ${hm(p.coffee)}.`, 'morning', 'Why it helps'],
@@ -123,7 +157,9 @@ function renderNow(t) {
     dim: ['lamp', `Lights and screens down in ${left(t, p.dim)}`, `At ${hm(p.dim)}. Low, warm lamps from then on, phone brightness right down.`, 'dim', 'Why it helps'],
     winddown: ['moon', `Bed in ${left(t, p.bed)}`, `Lights out at ${hm(p.bed)} for ${p.cycles} cycles, up at ${hm(p.wake)}. Keep the lights low until then.`, 'bed', 'Why whole cycles'],
     bedtime: ['bed', 'Time for bed', `Lights out now for ${p.cycles} cycles, up at ${hm(p.wake)}.`, 'bed', 'Why whole cycles'],
-    late: ['moon', 'Past your bedtime', `Go to bed as soon as you feel sleepy, and keep ${hm(p.wake)}. For ${m.cycles} full cycles, aim for ${hm(m.at || p.bed)}.`, 'bed', 'Why whole cycles'],
+    late: m.at
+      ? ['moon', 'Past your bedtime', `Go to bed as soon as you feel sleepy, and keep ${hm(p.wake)}. For ${m.cycles} full cycles, aim for ${hm(m.at)}.`, 'bed', 'Why whole cycles']
+      : ['moon', 'Past your bedtime', 'Go to bed as soon as you feel sleepy. Change the time at the top to see new wake-up times.', 'bed', 'Why whole cycles'],
     night: ['zz', 'Awake in the night?', 'If it’s been about 20 minutes, get up and do something calm in dim light. Go back to bed when you feel sleepy.', 'cantSleep', 'What helps'],
   }[m.kind];
   const [ic, head, text, why, whyLabel] = parts;
@@ -184,15 +220,6 @@ function openWhy(id) {
 }
 function timeRow(label, sub, time, good = false) {
   return h('div', { class: `time-row${good ? ' good' : ''}` }, h('span', { class: 'tr-label', text: label }), h('span', { class: 'tr-sub', text: sub }), h('span', { class: 'tr-time', text: time }));
-}
-
-function openBedNow() {
-  const t = now(); const c = ctx(t);
-  const rows = wakeTimesFromNow(t, S).reverse().map((o) => timeRow(`${o.cycles} cycles`, `${dur(o.cycles * S.cycleMin)} asleep`, hm(o.wake), o.cycles >= 5));
-  openSheet('Going to bed now?',
-    h('p', { text: `Lights out at ${hm(t)}, asleep about ${S.latencyMin} minutes later: these wake-up times end a cycle.` }),
-    h('div', { class: 'rows times' }, rows),
-    h('p', { text: `On an off-plan night, your usual wake-up time (${hm(c.p.wake)}) is still the steadier choice for your body clock.` }));
 }
 
 function openNaps() {
@@ -391,8 +418,31 @@ function showWelcome() {
 
 // ---------- start ----------
 $('btn-settings').addEventListener('click', openSettings);
-$('btn-bed-now').addEventListener('click', openBedNow);
+// Top choice.
+$('mode-wake').addEventListener('click', () => {
+  if (O) { setTonight(null); render({ animate: true, force: true }); }
+});
+$('mode-bed').addEventListener('click', () => {
+  const t = now(); const o = tonight(t);
+  if (o && o.mode === 'bed') return;
+  setTonight({ mode: 'bed', time: defaultBedTime(t, S), setAt: t.getTime() });
+  render({ animate: true, force: true });
+});
+$('btn-usual').addEventListener('click', () => { setTonight(null); render({ animate: true, force: true }); });
+$('pick').addEventListener('change', () => {
+  const v = $('pick').value; const t = now();
+  if (toMinutes(v) == null) { render({ force: true }); return; }
+  const bedMode = $('mode-bed').getAttribute('aria-checked') === 'true';
+  if (!bedMode && v === hm(planFor(t, S).wake)) setTonight(null); // same as usual: nothing to keep
+  else setTonight({ mode: bedMode ? 'bed' : 'wake', time: v, setAt: t.getTime() });
+  render({ animate: true, force: true });
+});
+$('pick').addEventListener('blur', () => render({ force: true }));
+$('pick').addEventListener('input', () => { const v = $('pick').value; if (toMinutes(v) != null) $('pick-show').textContent = v; });
+// Open the phone's own picker on tap where the browser allows it (iPhone opens it on tap anyway).
+$('pick').addEventListener('click', () => { try { $('pick').showPicker(); } catch { /* not supported: native tap behaviour */ } });
 load();
+loadTonight();
 renderGuide();
 if (!setupDone) showWelcome();
 render({ animate: setupDone, force: true });
@@ -400,4 +450,4 @@ render({ animate: setupDone, force: true });
 setInterval(() => { if (!document.hidden) render(); }, 15000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) render({ force: true }); });
 
-window.NINETY = { version: APP_VERSION, settings: () => ({ ...S }), render }; // for tests
+window.NINETY = { version: APP_VERSION, settings: () => ({ ...S }), tonight: () => O, render }; // for tests

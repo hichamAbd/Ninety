@@ -53,13 +53,21 @@
   </header>
 
   <main>
-    <section class="night" aria-labelledby="night-title">
-      <h1 class="night-title" id="night-title">Tonight</h1>
+    <section class="night" aria-label="Tonight">
+      <div class="modes" role="radiogroup" aria-label="Start from">
+        <button class="mode" id="mode-wake" type="button" role="radio" aria-checked="true">Wake up at</button>
+        <button class="mode" id="mode-bed" type="button" role="radio" aria-checked="false">Go to bed at</button>
+      </div>
+      <label class="pick">
+        <span class="sr-only" id="pick-label">Wake-up time</span>
+        <span class="pick-show" id="pick-show" aria-hidden="true">07:00</span>
+        <input type="time" id="pick" aria-labelledby="pick-label" required>
+      </label>
       <p class="night-sub" id="night-sub"></p>
+      <button class="text-btn" id="btn-usual" type="button" hidden></button>
       <div class="dial" id="dial"></div>
       <div class="cycles" role="radiogroup" aria-label="Cycles tonight" id="cycles"></div>
       <p class="cycles-sum" id="cycles-sum"></p>
-      <button class="text-btn" id="btn-bed-now" type="button">Going to bed now?</button>
     </section>
 
     <section class="now card" id="now" aria-live="polite"></section>
@@ -70,7 +78,7 @@
     </section>
 
     <section class="block" aria-labelledby="wake-title">
-      <h2 class="block-title" id="wake-title">Wake-up times</h2>
+      <h2 class="block-title" id="wake-title">Usual wake-up times</h2>
       <div class="rows" id="wakes"></div>
       <p class="note" id="wake-note" hidden></p>
     </section>

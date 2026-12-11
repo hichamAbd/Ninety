@@ -45,7 +45,7 @@ export const GUIDE = {
       'Waking near the end of a cycle, in light sleep, tends to feel less groggy than being pulled out of deep sleep. So Ninety counts back from your wake-up in whole cycles, plus a few minutes to fall asleep.',
       `90 minutes is the classic length of a cycle. A large lab study of over 6,000 cycles found a median of 96 minutes, with the first cycle shorter and real differences between people. Treat the times as a good guide, not a stopwatch. Yours is set to ${c.s.cycleMin} min, which you can change in Settings.`,
       `Adults need 7 hours of sleep or more on a regular basis. 5 cycles gives ${dur(5 * c.s.cycleMin)} asleep, 4 cycles only ${dur(4 * c.s.cycleMin)}.`,
-      'The line around the ring is the shape of a typical night: more deep sleep in the first cycles, more dream sleep toward morning. It’s a sketch, not a measurement.',
+      'How to read the ring: it’s a clock face. Each arc is one cycle, from bedtime to wake-up, and the dotted bit before them is the time to fall asleep. The dot on the outer edge is the time now.',
     ],
     sources: [SRC.cycles, SRC.inertia, SRC.duration, SRC.stages],
   },

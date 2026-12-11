@@ -20,6 +20,7 @@ PORT = srv.server_address[1]
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 BASE = f'http://127.0.0.1:{PORT}/'
 
+VERSION = json.load(open(os.path.join(ROOT, 'version.json')))['version']
 SETUP = json.dumps({'wakeWeekday': '07:00', 'wakeWeekend': '08:00', 'cycles': 5, 'setup': True})
 problems = []
 
@@ -98,7 +99,7 @@ with sync_playwright() as p:
     check(pg.locator('.cycle-opt[aria-checked="true"] .n').text_content() == '6', 'cycle choice survives a reload')
 
     # Sheets
-    for sel, name, expect in [('#btn-bed-now', 'bednow', 'Going to bed now?'), ('.now-why', 'why', None),
+    for sel, name, expect in [('.now-why', 'why', None),
                               ('#guide .row:nth-child(3)', 'cantsleep', 'Can’t sleep?'), ('#guide .row:nth-child(4)', 'naps', 'Naps'),
                               ('#guide .row:nth-child(5)', 'alarm', 'Put these times on your iPhone'), ('#btn-settings', 'settings', 'Settings')]:
         pg.click(sel); pg.wait_for_selector('#sheet:not([hidden])')
@@ -120,19 +121,45 @@ with sync_playwright() as p:
     # Update check: newer, same, offline.
     pg.click('#btn-settings'); pg.wait_for_selector('#sheet:not([hidden])')
     btn = pg.locator('button', has_text='Check for updates')
-    pg.route('**/version.json', lambda r: r.fulfill(status=200, content_type='application/json', body='{"version": 2, "notes": "Test notes."}'))
+    pg.route('**/version.json', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'version': VERSION + 1, 'notes': 'Test notes.'})))
     btn.click(); pg.wait_for_timeout(300)
-    check('Version 2 is available.' in pg.text_content('#update-status'), 'update: newer version offered')
+    check(f'Version {VERSION + 1} is available.' in pg.text_content('#update-status'), 'update: newer version offered')
     pg.screenshot(path=f'{OUT}/update-newer.png')
     pg.unroute('**/version.json')
-    pg.route('**/version.json', lambda r: r.fulfill(status=200, content_type='application/json', body='{"version": 1}'))
+    pg.route('**/version.json', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'version': VERSION})))
     btn.click(); pg.wait_for_timeout(300)
-    check('You have the latest version (1).' in pg.text_content('#update-status'), 'update: latest')
+    check(f'You have the latest version ({VERSION}).' in pg.text_content('#update-status'), 'update: latest')
     pg.unroute('**/version.json')
     pg.route('**/version.json', lambda r: r.abort())
     btn.click(); pg.wait_for_timeout(300)
     check('offline' in pg.text_content('#update-status'), 'update: offline')
     ctx.close()
+
+    # Top choice: opens on Wake up at with the usual time; Go to bed at; tonight only; back to usual.
+    for scheme in ('light', 'dark'):
+        ctx, pg = page_for(b, scheme=scheme, reduced=False)
+        pg.goto(BASE + '?now=2026-12-10T22:52'); pg.wait_for_selector('#dial svg')
+        check(pg.get_attribute('#mode-wake', 'aria-checked') == 'true', f'opens on Wake up at ({scheme})')
+        check(pg.input_value('#pick') == '07:00', f'usual wake-up in the field ({scheme})')
+        check(pg.locator('#btn-usual').is_hidden(), 'no Back to usual when nothing is picked')
+        pg.click('#mode-bed'); pg.wait_for_timeout(900)
+        check(pg.input_value('#pick') == '22:55', 'Go to bed at starts from now, rounded up')
+        check(pg.locator('.d-big').text_content() == '06:40', 'ring centre shows the wake-up in bed mode')
+        check(pg.locator('.cycle-opt .t').all_text_contents() == ['05:10', '06:40', '08:10'], 'cycle buttons show wake-up times')
+        check('tonight only' in pg.text_content('#night-sub'), 'says tonight only')
+        check(pg.locator('#btn-usual').is_visible(), 'Back to usual shown')
+        pg.screenshot(path=f'{OUT}/{scheme}-bedmode.png', full_page=True)
+        pg.reload(); pg.wait_for_selector('#dial svg')
+        check(pg.get_attribute('#mode-bed', 'aria-checked') == 'true', 'picked bedtime kept after reopening tonight')
+        pg.click('#mode-wake'); pg.wait_for_timeout(200)
+        check(pg.input_value('#pick') == '07:00' and pg.evaluate("localStorage.getItem('ninety.tonight')") is None, 'Wake up at goes back to the usual time')
+        pg.fill('#pick', '06:00'); pg.dispatch_event('#pick', 'change'); pg.wait_for_timeout(900)
+        check(pg.locator('.d-big').text_content() == '22:15', 'picked wake-up 06:00 gives bed 22:15')
+        check(pg.locator('.step', has_text='Lights and screens down').locator('.step-time').text_content() == '21:15', 'steps follow the picked time')
+        pg.screenshot(path=f'{OUT}/{scheme}-wakepicked.png', full_page=True)
+        pg.click('#btn-usual'); pg.wait_for_timeout(200)
+        check(pg.input_value('#pick') == '07:00', 'Back to usual works')
+        ctx.close()
 
     # Install button: shown in a tab, hidden in home-screen mode.
     ctx, pg = page_for(b)

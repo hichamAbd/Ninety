@@ -1,5 +1,5 @@
 // Offline copy of Ninety. Bump CACHE with every change (same number as APP_VERSION in js/app.js and version.json).
-const CACHE = 'ninety-v1';
+const CACHE = 'ninety-v2';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/platform.js', 'js/app.js', 'js/plan.js', 'js/dial.js', 'js/guide.js',
