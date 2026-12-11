@@ -1,0 +1,63 @@
+# Ninety: notes for future sessions
+
+## What it is
+
+A home-screen web app for the owner's iPhone: a guide to a good night's sleep. It works out tonight's bedtime backwards from his wake-up time, in whole sleep cycles, and the steps before it (last coffee, last big meal, lights and screens down). Main action: open it and see tonight's bedtime on the ring.
+
+Live at https://hichamabd.github.io/Ninety/ (single branch `gh-pages`; pushing to it publishes). Listed on his Shelf (repo `hichamAbd/Shelf`).
+
+The owner is not a developer and works from an iPhone with no Mac. Write to him in short, plain messages, and give a link for every fact about what a phone or GitHub allows.
+
+## Decisions from the interview (2026-12-11, do not ask again)
+
+- **Name** Ninety (for the 90-minute cycle). **Language** English (en-GB spelling). 24-hour times.
+- **Look "Night chart"**: navy sleep-lab chart in dark mode (`#0e1a2c`, ice-blue accent `#7fd6e8`), "chart paper" in light mode (`#eef2f6`, deep teal `#0b7a90`); follows the phone's setting, no switch. One typeface: Fira Sans 300/400/500 (bundled, Latin subset, woff, OFL in `fonts/`), tabular figures. Icon: a ring split in five arcs with a centre dot (`icons/icon.svg`).
+- **Home, top to bottom** (owner approved this order):
+  1. "Tonight" + which night ("Friday night, up Saturday (weekend time)").
+  2. **The ring** (`js/dial.js`): a 12-hour clock face; tonight drawn from bedtime to wake-up as a stepped sleep chart (hypnogram) wrapped around the dial: awake at the rim, dream sleep (REM, thicker), light, deep. Dotted segment = falling asleep. Ticks where cycles meet; filled dot = bedtime, ring = wake-up, small dot on the rim = now. Centre: "Lights out", bedtime, "up at 07:00". The shape is a typical night (more deep sleep early, more REM late), said in the "Why whole cycles" sheet. The line draws itself once on load (off with reduced motion).
+  3. Cycle buttons 4 / 5 / 6, each with its bedtime; the choice is remembered. Summary line ("5 cycles: 7 h 30 asleep, 7 h 45 in bed") and "Going to bed now?" (wake-up times for 3–6 cycles from now, like NaNter's Sleep cycles tool, which he liked).
+  4. **A card that follows the time of day** (`moment()` in `js/plan.js`): morning (first 2 h after waking: get daylight) → last coffee countdown → last big meal → lights and screens down → "Bed in…" → "Time for bed" (15 min after bedtime) → "Past your bedtime" (keep the wake-up; next cycle start down to 3 cycles) → "Awake in the night?" (can't-sleep advice). Each has a "Why" link to its sheet.
+  5. **Tonight's steps**: a timeline (last coffee, last big meal, lights and screens down, lights out, wake up), done / next / upcoming; each row opens its "why" sheet.
+  6. **Wake-up times**: weekdays and weekend (Friday and Saturday nights use the weekend time). A warning when they are more than an hour apart.
+  7. **Guide**: Why whole cycles, Why a fixed wake-up time, Can't sleep?, Naps, Put these times on your iPhone (Health Sleep schedule steps with his times: a web app can't ring an alarm), Add Ninety to your Home Screen (hidden from the home screen).
+- **Evening guide content he chose**: last coffee and last meal, dim lights and screens. Not chosen: a guided wind-down exercise, a room check.
+- **Defaults** (Settings, steppers): cycle 90 min (70–120), fall asleep 15 min, last coffee 9 h before bed, last big meal 3 h, lights down 60 min. Wake-up 07:00 weekdays, 08:00 weekend until first launch asks.
+- **First launch**: asks the two wake-up times, then shows the plan.
+- **Remembers, on the phone only**: settings, one localStorage key `ninety.settings`. Nothing he'd hate to lose, so no GitHub save.
+- **Later version (owner's words: "we'll do them later")**: Apple Watch sleep via an iPhone Shortcut (a web app can't read Health; the Shortcut reads Sleep Analysis samples and passes them by copy-paste, built by hand from a picture guide because unsigned shortcut files can't be imported), and a "last nights" history. He cancelled the morning check-in for now.
+
+## The rules behind the steps (sources in `js/guide.js`)
+
+- Regularity beats duration as a health predictor (Windred et al., Sleep 2023); within about an hour (NPR 2026).
+- Adults 7 h or more (AASM/SRS 2015).
+- Cycles: median 96 min, first cycle shorter, large differences between people (Cajochen et al., Sleep Health 2024). Waking at a cycle's end is less groggy (CDC NIOSH).
+- Coffee: 8.8 h before bed for 107 mg (Gardiner et al., Sleep Med Rev 2023); 100 mg up to 4 h fine, 400 mg disturbs within 12 h (trial in Sleep).
+- Meal: within 3 h of bed linked to night waking (Nutrients 2020), fatty food within 3 h to more waking; one lab study found no change. Stated as mixed.
+- Evening light delays melatonin in 99% of people, ~90 min shorter (Gooley 2011); NIOSH: dim light 2 h before bed to shift earlier.
+- Can't sleep: get up after about 20 min, back when sleepy, fixed wake-up (AASM BBTI 2025).
+- Naps: 10 min helps (Brooks & Lack 2006); 20 min or a full cycle; noon to 3 pm (NPR 2024).
+
+## House rules (from his app-builder skill)
+
+- Light and dark follow the phone; no tracking, ads, accounts or cookies; no outside requests (fonts bundled); a content security policy in `index.html` allows only the app's own files.
+- Offline: `sw.js`, cache-first, cache `ninety-vN`; `version.json` is never cached.
+- No zoom (viewport tag, `touch-action: manipulation`, `js/platform.js` cancels pinch); no text selection by long press except in inputs.
+- Add to Home Screen button only in a browser tab; Check for updates in Settings next to the version.
+- Storage keys and cache names start with `ninety` (all his apps share hichamabd.github.io).
+- Public repo: no personal details in code or commits.
+
+## Code map
+
+- `index.html`, `css/app.css`, `js/platform.js` (runs first), `js/app.js` (screens, sheets, settings, first launch, updates, install), `js/plan.js` (all timing logic, pure), `js/dial.js` (the ring SVG), `js/guide.js` (texts and sources).
+- `?now=2026-12-11T21:30` in the address fakes the time (for tests and screenshots).
+
+## Every change
+
+1. Bump `APP_VERSION` in `js/app.js`, `CACHE` in `sw.js` and `version` + `notes` (one plain line) in `version.json`, all to the same number.
+2. `npm test` (logic, needs Node 20+) and `python3 tests/browser_test.py` (headless Chromium: times of day, 390 and 320 px, light and dark, sheets, settings, install button, update check). Look at the screenshots.
+3. Push to `gh-pages`, then check `gh api repos/hichamAbd/Ninety --jq .has_pages` and the latest "pages build and deployment" run.
+4. If the name, purpose or address changes, update the Shelf entry.
+
+## Log
+
+- 2026-12-11, version 1: first version.

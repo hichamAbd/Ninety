@@ -1,0 +1,24 @@
+# Ninety
+
+A bedtime guide built on sleep cycles. Tell it when you get up; it works out tonight's bedtime in whole 90-minute cycles, and the steps before it: last coffee, last big meal, lights and screens down.
+
+**Open it:** https://hichamabd.github.io/Ninety/
+
+**On an iPhone:** open the link in Safari and tap **Add Ninety to your Home Screen** at the bottom: it shows the steps. Then use it from the home screen icon.
+
+## What it does
+
+- **The ring:** tonight's bedtime and wake-up on a clock face, with a typical night drawn around it. Pick 4, 5 or 6 cycles.
+- **A card that follows your day:** daylight in the morning, the last-coffee countdown, the last meal, lights down, then bedtime. If you miss bedtime, it tells you the next good one.
+- **Tonight's steps,** each with why it helps and its sources.
+- **Weekday and weekend wake-up times,** with a nudge to keep them within an hour.
+- **Guide:** why whole cycles, why a fixed wake-up time, what to do when you can't sleep, naps, and how to put the times into your iPhone's Sleep schedule.
+- **Going to bed now?** Wake-up times that end a cycle.
+
+## What it stores
+
+Only your settings, in this browser on your phone. Nothing is sent anywhere: no account, no tracking, no outside server. It works offline once opened. Check for updates is in Settings.
+
+## Credits
+
+Typeface: [Fira Sans](https://github.com/mozilla/Fira), SIL Open Font License (`fonts/OFL.txt`). Sources for every tip are listed in the app.

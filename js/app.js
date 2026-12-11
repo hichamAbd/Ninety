@@ -1,0 +1,403 @@
+// Ninety: screens, sheets, settings, first launch, install and update buttons.
+import {
+  DEFAULTS, LIMITS, clean, planFor, bedtimes, moment, steps, wakeGap, wakeTimesFromNow, naps,
+  hm, dur, left, dayName, toMinutes,
+} from './plan.js';
+import { dialSVG } from './dial.js';
+import { GUIDE } from './guide.js';
+
+const APP_VERSION = 1; // also in version.json and the cache name in sw.js: bump all three together
+const KEY = 'ninety.settings'; // every key starts with "ninety": all his apps share one web address
+
+const $ = (id) => document.getElementById(id);
+const root = document.documentElement;
+
+/** Tiny element builder. */
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else if (k === 'text') el.textContent = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : String(kid));
+  return el;
+}
+const NS = 'http://www.w3.org/2000/svg';
+function icon(name, cls = 'i') {
+  const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('class', cls); svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(NS, 'use'); use.setAttribute('href', '#i-' + name); svg.append(use);
+  return svg;
+}
+
+// ---------- settings ----------
+let S = { ...DEFAULTS };
+let setupDone = false;
+function load() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (raw) { S = clean(raw); setupDone = raw.setup === true; }
+  } catch { /* private mode or broken data: defaults */ }
+}
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify({ ...S, setup: setupDone })); } catch { /* storage full or blocked */ }
+}
+
+// ---------- time (a ?now=2026-12-11T21:30 address is for testing) ----------
+const fixedNow = (() => {
+  const q = /[?&]now=([0-9T:-]+)/.exec(location.search);
+  if (!q) return null;
+  const d = new Date(q[1]);
+  return Number.isNaN(+d) ? null : d;
+})();
+const startedAt = Date.now();
+const now = () => (fixedNow ? new Date(+fixedNow + (Date.now() - startedAt)) : new Date());
+
+// ---------- home ----------
+const STEP_LABEL = { coffee: 'Last coffee', meal: 'Last big meal', dim: 'Lights and screens down', bed: 'Lights out', wake: 'Wake up' };
+const STEP_WHY = { coffee: 'coffee', meal: 'meal', dim: 'dim', bed: 'bed', wake: 'wake' };
+const ctx = (t = now()) => ({ s: S, p: planFor(t, S), gap: wakeGap(S) });
+
+let lastKey = '';
+function render({ animate = false, force = false } = {}) {
+  const t = now();
+  const key = `${t.getHours()}:${t.getMinutes()}|${JSON.stringify(S)}`;
+  if (!force && key === lastKey) return;
+  lastKey = key;
+  const p = planFor(t, S);
+
+  // Which night, in words: named after the evening before the wake-up.
+  const eve = new Date(p.wake.getTime() - 12 * 3600e3);
+  $('night-sub').textContent = `${dayName(eve)} night, up ${dayName(p.wake)}${p.weekend ? ' (weekend time)' : ''}`;
+
+  $('dial').innerHTML = dialSVG(p, S, t, { animate: animate && !matchMedia('(prefers-reduced-motion: reduce)').matches });
+
+  // Cycle buttons, each with its bedtime.
+  const cy = $('cycles'); cy.textContent = '';
+  for (const o of bedtimes(t, S)) {
+    const on = o.cycles === S.cycles;
+    cy.append(h('button', {
+      class: 'cycle-opt', type: 'button', role: 'radio', 'aria-checked': String(on),
+      'aria-label': `${o.cycles} cycles, lights out at ${hm(o.bed)}`,
+      onclick: () => { if (S.cycles !== o.cycles) { S.cycles = o.cycles; save(); render({ animate: true, force: true }); } },
+    }, h('span', { class: 'n', text: `${o.cycles}` }), h('span', { class: 't', text: hm(o.bed) })));
+  }
+  $('cycles-sum').textContent = `${p.cycles} cycles: ${dur(p.sleepMin)} asleep, ${dur(p.sleepMin + S.latencyMin)} in bed`;
+
+  renderNow(t);
+
+  // Tonight's steps.
+  const ol = $('steps'); ol.textContent = '';
+  for (const st of steps(t, p)) {
+    ol.append(h('li', { class: `step${st.done ? ' done' : ''}${st.next ? ' next' : ''}` },
+      h('button', { class: 'step-btn', type: 'button', onclick: () => openWhy(STEP_WHY[st.id]), 'aria-label': `${STEP_LABEL[st.id]} at ${hm(st.at)}${st.done ? ', done' : st.next ? ', next' : ''}. Why` },
+        h('span', { class: 'step-dot' }),
+        h('span', { class: 'step-label', text: STEP_LABEL[st.id] }),
+        h('span', { class: 'step-time', text: hm(st.at) }),
+        icon('chevron', 'i chev'))));
+  }
+
+  // Wake-up times.
+  const w = $('wakes'); w.textContent = '';
+  w.append(
+    h('button', { class: 'row', type: 'button', onclick: openSettings }, h('span', { class: 'row-label', text: 'Weekdays' }), h('span', { class: 'row-value', text: S.wakeWeekday }), icon('chevron', 'i chev')),
+    h('button', { class: 'row', type: 'button', onclick: openSettings }, h('span', { class: 'row-label', text: 'Weekend' }), h('span', { class: 'row-value', text: S.wakeWeekend }), icon('chevron', 'i chev')));
+  const gap = wakeGap(S); const note = $('wake-note');
+  note.hidden = gap <= 60;
+  if (gap > 60) {
+    const later = toMinutes(S.wakeWeekend) > toMinutes(S.wakeWeekday) ? 'later' : 'earlier';
+    note.textContent = `Your weekend wake-up is ${dur(gap)} ${later} than on weekdays. Within an hour keeps your body clock steady. `;
+    note.append(h('button', { type: 'button', onclick: () => openWhy('wake'), text: 'Why' }));
+  }
+}
+
+function renderNow(t) {
+  const m = moment(t, S); const p = m.plan;
+  const card = $('now'); card.textContent = '';
+  const parts = {
+    morning: ['sun', 'Get some daylight this morning', `Light early in the day helps you feel sleepy on time tonight. Last coffee by ${hm(p.coffee)}.`, 'morning', 'Why it helps'],
+    coffee: ['cup', `Last coffee in ${left(t, p.coffee)}`, `By ${hm(p.coffee)}, ${S.coffeeH} hours before bed.`, 'coffee', 'Why so early'],
+    meal: ['plate', `Last big meal in ${left(t, p.meal)}`, `By ${hm(p.meal)}. Keep anything later small and light.`, 'meal', 'Why it helps'],
+    dim: ['lamp', `Lights and screens down in ${left(t, p.dim)}`, `At ${hm(p.dim)}. Low, warm lamps from then on, phone brightness right down.`, 'dim', 'Why it helps'],
+    winddown: ['moon', `Bed in ${left(t, p.bed)}`, `Lights out at ${hm(p.bed)} for ${p.cycles} cycles, up at ${hm(p.wake)}. Keep the lights low until then.`, 'bed', 'Why whole cycles'],
+    bedtime: ['bed', 'Time for bed', `Lights out now for ${p.cycles} cycles, up at ${hm(p.wake)}.`, 'bed', 'Why whole cycles'],
+    late: ['moon', 'Past your bedtime', `Go to bed as soon as you feel sleepy, and keep ${hm(p.wake)}. For ${m.cycles} full cycles, aim for ${hm(m.at || p.bed)}.`, 'bed', 'Why whole cycles'],
+    night: ['zz', 'Awake in the night?', 'If it’s been about 20 minutes, get up and do something calm in dim light. Go back to bed when you feel sleepy.', 'cantSleep', 'What helps'],
+  }[m.kind];
+  const [ic, head, text, why, whyLabel] = parts;
+  card.dataset.kind = m.kind;
+  card.append(
+    h('div', { class: 'now-icon' }, icon(ic)),
+    h('p', { class: 'now-head', text: head }),
+    h('p', { class: 'now-text', text }),
+    h('button', { class: 'now-why', type: 'button', onclick: () => openWhy(why), text: whyLabel }));
+}
+
+function renderGuide() {
+  const g = $('guide'); g.textContent = '';
+  const row = (ic, label, fn, extra = {}) => h('button', { class: `row${extra.accent ? ' accent' : ''}`, type: 'button', onclick: fn, id: extra.id }, icon(ic), h('span', { class: 'row-label', text: label }), icon('chevron', 'i chev'));
+  g.append(
+    row('why', 'Why whole cycles', () => openWhy('bed')),
+    row('alarm', 'Why a fixed wake-up time', () => openWhy('wake')),
+    row('zz', 'Can’t sleep?', () => openWhy('cantSleep')),
+    row('sun', 'Naps', openNaps),
+    row('bed', 'Put these times on your iPhone', openAlarm),
+    row('install', 'Add Ninety to your Home Screen', onInstall, { accent: true, id: 'btn-install' }));
+  updateInstall();
+}
+
+// ---------- sheets ----------
+let sheetOpen = false; let ignorePop = 0; let lastFocus = null;
+function openSheet(title, ...content) {
+  $('sheet-title').textContent = title;
+  const body = $('sheet-body'); body.textContent = ''; body.scrollTop = 0;
+  body.append(...content.flat().filter(Boolean));
+  if (!sheetOpen) {
+    lastFocus = document.activeElement;
+    $('scrim').hidden = false; $('sheet').hidden = false; sheetOpen = true;
+    document.body.style.overflow = 'hidden';
+    try { history.pushState({ ninetySheet: true }, ''); } catch { /* ignore */ }
+  }
+  $('sheet-close').focus({ preventScroll: true });
+}
+function closeSheet(fromPop = false) {
+  if (!sheetOpen) return;
+  $('scrim').hidden = true; $('sheet').hidden = true; sheetOpen = false;
+  document.body.style.overflow = '';
+  if (!fromPop) { ignorePop++; history.back(); }
+  if (lastFocus && lastFocus.focus) lastFocus.focus({ preventScroll: true });
+}
+$('sheet-close').addEventListener('click', () => closeSheet());
+$('scrim').addEventListener('click', () => closeSheet());
+window.addEventListener('popstate', () => { if (ignorePop) { ignorePop--; return; } closeSheet(true); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && sheetOpen) closeSheet(); });
+
+const paras = (list) => list.map((t) => h('p', { text: t }));
+function sources(list) {
+  return [h('h3', { text: 'Sources' }), h('ul', { class: 'sources' }, list.map((s) => h('li', null, h('a', { href: s.url, target: '_blank', rel: 'noopener noreferrer', text: s.label }))))];
+}
+function openWhy(id) {
+  const g = GUIDE[id];
+  openSheet(g.title, paras(g.body(ctx())), sources(g.sources));
+}
+function timeRow(label, sub, time, good = false) {
+  return h('div', { class: `time-row${good ? ' good' : ''}` }, h('span', { class: 'tr-label', text: label }), h('span', { class: 'tr-sub', text: sub }), h('span', { class: 'tr-time', text: time }));
+}
+
+function openBedNow() {
+  const t = now(); const c = ctx(t);
+  const rows = wakeTimesFromNow(t, S).reverse().map((o) => timeRow(`${o.cycles} cycles`, `${dur(o.cycles * S.cycleMin)} asleep`, hm(o.wake), o.cycles >= 5));
+  openSheet('Going to bed now?',
+    h('p', { text: `Lights out at ${hm(t)}, asleep about ${S.latencyMin} minutes later: these wake-up times end a cycle.` }),
+    h('div', { class: 'rows times' }, rows),
+    h('p', { text: `On an off-plan night, your usual wake-up time (${hm(c.p.wake)}) is still the steadier choice for your body clock.` }));
+}
+
+function openNaps() {
+  const t = now(); const n = naps(t, S); const g = GUIDE.naps;
+  openSheet(g.title, paras(g.body(ctx(t))),
+    h('div', { class: 'rows times' },
+      timeRow('Short nap', '20 min asleep', hm(n.short), true),
+      timeRow('Full cycle', `${S.cycleMin} min asleep`, hm(n.full))),
+    n.late ? h('p', { class: 'note', text: 'It’s after 3 pm: a nap now may push tonight’s sleep back.' }) : null,
+    sources(g.sources));
+}
+
+function openAlarm() {
+  const g = GUIDE.alarm; const t = now();
+  // Bedtimes for a weekday and a weekend morning, with tonight's cycle count.
+  const pick = (weekend) => {
+    for (let i = 1; i <= 7; i++) {
+      const d = new Date(t.getFullYear(), t.getMonth(), t.getDate() + i, 3);
+      const we = d.getDay() === 0 || d.getDay() === 6;
+      if (we === weekend) return planFor(d, S);
+    }
+    return planFor(t, S);
+  };
+  const wd = pick(false); const we = pick(true);
+  openSheet(g.title, paras(g.body(ctx(t))),
+    h('h3', { text: `Your times, with ${S.cycles} cycles` }),
+    h('div', { class: 'rows times' },
+      timeRow('Weekday mornings', `Bedtime ${hm(wd.bed)}`, hm(wd.wake), true),
+      timeRow('Weekend mornings', `Bedtime ${hm(we.bed)}`, hm(we.wake), true)),
+    h('h3', { text: 'How' }),
+    h('ol', { class: 'howto' },
+      h('li', null, h('span', null, 'Open the Health app, tap ', h('b', { text: 'Browse' }), ', then ', h('b', { text: 'Sleep' }), '.')),
+      h('li', null, h('span', null, 'Tap ', h('b', { text: 'Full Schedule & Options' }), '.')),
+      h('li', null, h('span', null, `Edit your schedule (or set your first one) for your weekday mornings: bedtime ${hm(wd.bed)}, wake-up ${hm(wd.wake)}. Turn on the wake-up alarm.`)),
+      h('li', null, h('span', null, `Add a second schedule for the weekend: bedtime ${hm(we.bed)}, wake-up ${hm(we.wake)}.`)),
+      h('li', null, h('span', null, 'Under ', h('b', { text: 'Additional Details' }), `, set Wind Down to ${dur(S.dimMin)}, to match Lights and screens down, and Sleep Goal to ${dur(S.cycles * S.cycleMin)}.`))),
+    h('p', { text: 'If you change your times or cycles in Ninety, update the schedule too.' }),
+    sources(g.sources));
+}
+
+// ---------- settings ----------
+const FIELDS = [
+  ['cycleMin', 'Cycle length', 'Classic average 90 min', (v) => `${v} min`],
+  ['latencyMin', 'Time to fall asleep', 'Added before the first cycle', (v) => `${v} min`],
+  ['coffeeH', 'Last coffee', 'Before bed', (v) => `${v} h`],
+  ['mealH', 'Last big meal', 'Before bed', (v) => dur(v * 60)],
+  ['dimMin', 'Lights and screens down', 'Before bed', (v) => dur(v)],
+];
+function stepper(key, fmt) {
+  const [lo, hi, step] = LIMITS[key];
+  const out = h('output', { text: fmt(S[key]) });
+  const set = (v) => { S[key] = Math.min(hi, Math.max(lo, Math.round(v / step) * step)); out.textContent = fmt(S[key]); save(); render({ force: true }); };
+  return h('div', { class: 'stepper' },
+    h('button', { type: 'button', 'aria-label': 'Less', onclick: () => set(S[key] - step), text: '−' }),
+    out,
+    h('button', { type: 'button', 'aria-label': 'More', onclick: () => set(S[key] + step), text: '+' }));
+}
+function timeInput(key) {
+  const inp = h('input', { type: 'time', value: S[key], 'aria-label': key === 'wakeWeekday' ? 'Weekday wake-up' : 'Weekend wake-up' });
+  inp.addEventListener('change', () => { if (toMinutes(inp.value) != null) { S[key] = inp.value; save(); render({ force: true }); } else inp.value = S[key]; });
+  return inp;
+}
+let resetArmed = 0;
+function openSettings() {
+  const status = h('div', { class: 'status', id: 'update-status', hidden: true });
+  const reset = h('button', { class: 'btn btn-wide', type: 'button', text: 'Reset to defaults' });
+  reset.addEventListener('click', () => {
+    if (Date.now() - resetArmed > 4000) { resetArmed = Date.now(); reset.textContent = 'Tap again to reset'; return; }
+    const keep = { wakeWeekday: S.wakeWeekday, wakeWeekend: S.wakeWeekend };
+    S = { ...DEFAULTS, ...keep }; save(); render({ force: true }); openSettings(); toast('Back to the defaults. Your wake-up times are kept.');
+  });
+  openSheet('Settings',
+    h('h3', { text: 'Wake-up' }),
+    h('div', { class: 'rows' },
+      h('label', { class: 'set-row' }, h('span', { class: 'set-label' }, 'Weekdays', h('small', { text: 'Monday to Friday mornings' })), timeInput('wakeWeekday')),
+      h('label', { class: 'set-row' }, h('span', { class: 'set-label' }, 'Weekend', h('small', { text: 'Saturday and Sunday mornings' })), timeInput('wakeWeekend'))),
+    h('h3', { text: 'Your night and evening' }),
+    h('div', { class: 'rows' }, FIELDS.map(([k, label, sub, fmt]) =>
+      h('div', { class: 'set-row' }, h('span', { class: 'set-label' }, label, h('small', { text: sub })), stepper(k, fmt)))),
+    reset,
+    h('h3', { text: 'About' }),
+    h('div', { class: 'rows' },
+      h('div', { class: 'set-row' }, h('span', { class: 'set-label', text: `Version ${APP_VERSION}` }),
+        h('button', { class: 'btn', type: 'button', onclick: checkUpdates, text: 'Check for updates' }))),
+    status,
+    h('p', { class: 'about', text: 'Ninety keeps its settings in this browser, on this phone. Nothing is sent anywhere, and it works offline.' }),
+    h('p', { class: 'about', text: 'Typeface: Fira Sans, under the SIL Open Font License.' }));
+}
+
+// ---------- updates ----------
+let updating = false;
+async function checkUpdates() {
+  const st = $('update-status'); if (!st) return;
+  st.hidden = false; st.textContent = 'Checking…';
+  let info;
+  try {
+    const r = await fetch('version.json', { cache: 'no-store' });
+    if (!r.ok) throw new Error('http');
+    info = await r.json();
+  } catch {
+    st.textContent = 'You’re offline. Try again when you’re connected.'; return;
+  }
+  st.textContent = '';
+  if (!(info.version > APP_VERSION)) { st.append(`You have the latest version (${APP_VERSION}).`); return; }
+  st.append(h('strong', { text: `Version ${info.version} is available.` }), info.notes ? ' ' + info.notes : '',
+    h('button', { class: 'btn btn-primary', type: 'button', onclick: applyUpdate, text: 'Update' }));
+}
+async function applyUpdate() {
+  const st = $('update-status'); st.textContent = 'Updating…';
+  updating = true;
+  const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+  if (!reg) { location.reload(); return; }
+  try { await reg.update(); } catch { st.textContent = 'You’re offline. Try again when you’re connected.'; updating = false; return; }
+  const sw = reg.waiting || reg.installing;
+  if (!sw) { location.reload(); return; }
+  const go = () => sw.postMessage('skipWaiting');
+  if (sw.state === 'installed') go();
+  else sw.addEventListener('statechange', () => { if (sw.state === 'installed') go(); });
+  setTimeout(() => location.reload(), 8000);
+}
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (updating) location.reload(); });
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
+
+// ---------- add to Home Screen ----------
+let installPrompt = null; let installed = false;
+const isStandalone = () => (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+function updateInstall() { const b = $('btn-install'); if (b) b.hidden = isStandalone() || installed; }
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; updateInstall(); });
+window.addEventListener('appinstalled', () => { installPrompt = null; installed = true; updateInstall(); });
+async function onInstall() {
+  if (installPrompt) {
+    installPrompt.prompt();
+    try { const c = await installPrompt.userChoice; if (c.outcome === 'accepted') { installed = true; updateInstall(); } } catch { /* ignore */ }
+    installPrompt = null; return;
+  }
+  openSheet('Add to Home Screen', installSteps());
+}
+const glyph = (name) => h('span', { class: 'glyph' }, icon(name));
+function installSteps() {
+  const ua = navigator.userAgent;
+  if (root.classList.contains('is-ios')) {
+    const copy = h('button', { class: 'btn btn-wide', type: 'button' }, icon('copy'), h('span', { text: 'Copy link' }));
+    copy.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(location.href.split(/[?#]/)[0]); toast('Link copied'); } catch { toast('Couldn’t copy. Press and hold the address bar instead.'); }
+    });
+    return [
+      h('ol', { class: 'howto' },
+        h('li', null, h('span', null, 'Tap the ', glyph('dots'), ' button next to the address bar.')),
+        h('li', null, h('span', null, 'Tap ', h('b', { text: 'Share' }), ' ', glyph('share-ios'), '.')),
+        h('li', null, h('span', null, 'Scroll down and tap ', h('b', { text: 'Add to Home Screen' }), ' ', glyph('plus-square'), '.')),
+        h('li', null, h('span', null, 'Leave ', h('b', { text: 'Open as Web App' }), ' on, then tap ', h('b', { text: 'Add' }), '.'))),
+      h('p', { text: 'Then open Ninety from its icon. The icon and a Safari tab keep separate settings.' }),
+      h('p', { text: 'Don’t see Share? Open this page in Safari.' }),
+      copy,
+    ];
+  }
+  if (/SamsungBrowser/.test(ua)) {
+    return h('ol', { class: 'howto' },
+      h('li', null, h('span', null, 'Tap the menu ', glyph('menu'), ' at the bottom.')),
+      h('li', null, h('span', null, 'Tap ', h('b', { text: 'Add page to' }), '.')),
+      h('li', null, h('span', null, 'Tap ', h('b', { text: 'Home screen' }), ', then ', h('b', { text: 'Add' }), '.')));
+  }
+  if (/Android/.test(ua)) {
+    return h('ol', { class: 'howto' },
+      h('li', null, h('span', null, 'Tap ', glyph('kebab'), ' at the top right.')),
+      h('li', null, h('span', null, 'Tap ', h('b', { text: 'Add to home screen' }), ' or ', h('b', { text: 'Install app' }), '.')),
+      h('li', null, h('span', null, 'Tap ', h('b', { text: 'Install' }), '.')));
+  }
+  return h('ol', { class: 'howto' },
+    h('li', null, h('span', null, 'In Chrome or Edge, click the install icon at the right of the address bar.')),
+    h('li', null, h('span', null, 'In Safari on a Mac, choose ', h('b', { text: 'File' }), ', then ', h('b', { text: 'Add to Dock' }), '.')));
+}
+
+// ---------- toast ----------
+let toastTimer = 0;
+function toast(text) {
+  const t = $('toast'); t.textContent = text; t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
+}
+
+// ---------- first launch ----------
+function showWelcome() {
+  const wel = $('welcome'); wel.hidden = false;
+  $('w-weekday').value = S.wakeWeekday; $('w-weekend').value = S.wakeWeekend;
+  $('w-start').onclick = () => {
+    const a = $('w-weekday').value; const b = $('w-weekend').value;
+    if (toMinutes(a) == null || toMinutes(b) == null) { $('w-error').hidden = false; return; }
+    S.wakeWeekday = a; S.wakeWeekend = b; setupDone = true; save();
+    wel.hidden = true;
+    render({ animate: true, force: true });
+  };
+  for (const id of ['w-weekday', 'w-weekend']) $(id).addEventListener('input', () => { $('w-error').hidden = true; });
+}
+
+// ---------- start ----------
+$('btn-settings').addEventListener('click', openSettings);
+$('btn-bed-now').addEventListener('click', openBedNow);
+load();
+renderGuide();
+if (!setupDone) showWelcome();
+render({ animate: setupDone, force: true });
+// Keep the times live: check every 15 s, redraw when the minute changes.
+setInterval(() => { if (!document.hidden) render(); }, 15000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) render({ force: true }); });
+
+window.NINETY = { version: APP_VERSION, settings: () => ({ ...S }), render }; // for tests

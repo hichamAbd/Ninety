@@ -1,0 +1,9 @@
+{
+  "name": "ninety",
+  "private": true,
+  "type": "module",
+  "description": "Only for the tests. The app itself has no build step.",
+  "scripts": {
+    "test": "TZ=Europe/Paris node tests/plan.test.js"
+  }
+}
