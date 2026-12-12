@@ -1,12 +1,13 @@
 // Ninety: screens, sheets, settings, first launch, install and update buttons.
 import {
-  DEFAULTS, LIMITS, clean, planFor, planTonight, resolveTonight, options, defaultBedTime, moment, steps, wakeGap, naps,
+  DEFAULTS, LIMITS, clean, planFor, planTonight, resolveTonight, options, defaultBedTime, moment, steps, wakeGap,
+  napStart, napDefaultTime, napPlan, NAP_FALL_ASLEEP,
   hm, dur, left, dayName, toMinutes,
 } from './plan.js';
 import { dialSVG } from './dial.js';
-import { GUIDE } from './guide.js';
+import { GUIDE, NAP_ADVICE } from './guide.js';
 
-const APP_VERSION = 2; // also in version.json and the cache name in sw.js: bump all three together
+const APP_VERSION = 3; // also in version.json and the cache name in sw.js: bump all three together
 const KEY = 'ninety.settings'; // every key starts with "ninety": all his apps share one web address
 const TONIGHT_KEY = 'ninety.tonight'; // a wake-up or bedtime picked at the top, for tonight only
 
@@ -118,7 +119,8 @@ function render({ animate = false, force = false } = {}) {
       onclick: () => { if (S.cycles !== op.cycles) { S.cycles = op.cycles; save(); render({ animate: true, force: true }); } },
     }, h('span', { class: 'n', text: `${op.cycles}` }), h('span', { class: 't', text: hm(shown) })));
   }
-  $('cycles-sum').textContent = `${p.cycles} cycles: ${dur(p.sleepMin)} asleep, ${dur(p.sleepMin + S.latencyMin)} in bed`;
+  $('cycles-sum').textContent = `${p.cycles} cycles: ${dur(p.sleepMin)} asleep, ${dur(p.sleepMin + S.latencyMin)} in bed`
+    + (p.sleepMin < 420 ? '. Under the 7 hours adults need.' : '');
 
   renderNow(t);
 
@@ -222,14 +224,74 @@ function timeRow(label, sub, time, good = false) {
   return h('div', { class: `time-row${good ? ' good' : ''}` }, h('span', { class: 'tr-label', text: label }), h('span', { class: 'tr-sub', text: sub }), h('span', { class: 'tr-time', text: time }));
 }
 
+// ---------- naps ----------
+let napTime = null; // "Lie down at", kept while the page is open
 function openNaps() {
-  const t = now(); const n = naps(t, S); const g = GUIDE.naps;
-  openSheet(g.title, paras(g.body(ctx(t))),
-    h('div', { class: 'rows times' },
-      timeRow('Short nap', '20 min asleep', hm(n.short), true),
-      timeRow('Full cycle', `${S.cycleMin} min asleep`, hm(n.full))),
-    n.late ? h('p', { class: 'note', text: 'It’s after 3 pm: a nap now may push tonight’s sleep back.' }) : null,
-    sources(g.sources));
+  const t = now();
+  napTime = napDefaultTime(t);
+  const show = h('span', { class: 'pick-show', text: napTime, 'aria-hidden': 'true' });
+  const input = h('input', { type: 'time', value: napTime, 'aria-label': 'Lie down at', required: true });
+  input.addEventListener('input', () => { if (toMinutes(input.value) != null) { napTime = input.value; show.textContent = napTime; updateNap(); } });
+  input.addEventListener('change', () => { if (toMinutes(input.value) == null) input.value = napTime; });
+  input.addEventListener('click', () => { try { input.showPicker(); } catch { /* native tap behaviour */ } });
+
+  const lengths = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Nap length' });
+  const other = h('div', { class: 'set-row nap-other', hidden: true },
+    h('span', { class: 'set-label' }, 'Your length', h('small', { text: 'Asleep, in minutes' })),
+    stepper('napMin', (v) => `${v} min`, () => updateNap()));
+  const otherWrap = h('div', { class: 'rows nap-other-wrap' }, other);
+  const result = h('div', { class: 'nap-result card' });
+  const advice = h('ul', { class: 'advice' });
+  let otherOpen = false;
+
+  function choose(kind) {
+    otherOpen = kind === 'other';
+    if (kind === 'other') { if ([10, 20, S.cycleMin].includes(S.napMin)) S.napMin = 30; }
+    else S.napMin = kind;
+    S = clean(S); save();
+    const out = other.querySelector('output'); if (out) out.textContent = `${S.napMin} min`;
+    updateNap();
+  }
+
+  function updateNap() {
+    const at = now();
+    const start = napStart(napTime, at);
+    const night = planTonight(start, S, tonight(at));
+    const n = napPlan(start, S.napMin, S, night);
+    const preset = otherOpen ? 'other' : S.napMin === 10 ? 10 : S.napMin === 20 ? 20 : S.napMin === S.cycleMin ? 'cycle' : 'other';
+    lengths.textContent = '';
+    for (const [kind, label, sub] of [[10, '10 min', ''], [20, '20 min', ''], ['cycle', '1 cycle', `${S.cycleMin} min`], ['other', 'Other', otherOpen || preset === 'other' ? `${S.napMin} min` : '']]) {
+      const on = preset === kind;
+      lengths.append(h('button', {
+        class: 'seg-opt', type: 'button', role: 'radio', 'aria-checked': String(on),
+        onclick: () => choose(kind === 'cycle' ? S.cycleMin : kind),
+      }, h('span', { class: 'seg-label', text: label }), sub ? h('span', { class: 'seg-sub', text: sub }) : null));
+    }
+    other.hidden = preset !== 'other'; otherWrap.hidden = other.hidden;
+    result.textContent = '';
+    result.append(
+      h('p', { class: 'nap-kicker', text: 'Set a timer for' }),
+      h('p', { class: 'nap-timer', text: dur(n.timerMin) }),
+      h('p', { class: 'nap-sub', text: `Wake up at ${hm(n.wake)}. It includes ${NAP_FALL_ASLEEP} minutes to fall asleep.` }));
+    advice.textContent = '';
+    for (const [tone, title, text] of [NAP_ADVICE.timing(n, night), NAP_ADVICE.length(n, S), NAP_ADVICE.coffee(n, night), NAP_ADVICE.whether()]) {
+      advice.append(h('li', { class: `adv adv-${tone}` },
+        h('span', { class: 'adv-dot', 'aria-hidden': 'true' }),
+        h('span', { class: 'adv-body' }, h('strong', { text: title }), h('span', { text: text }))));
+    }
+  }
+
+  openSheet('Naps',
+    h('div', { class: 'nap-top' },
+      h('label', { class: 'pick pick-small' }, h('span', { class: 'nap-pick-label', text: 'Lie down at' }), show, input)),
+    h('h3', { text: 'How long' }),
+    lengths,
+    otherWrap,
+    result,
+    h('h3', { text: 'Advice' }),
+    advice,
+    sources(GUIDE.naps.sources));
+  updateNap();
 }
 
 function openAlarm() {
@@ -268,10 +330,10 @@ const FIELDS = [
   ['mealH', 'Last big meal', 'Before bed', (v) => dur(v * 60)],
   ['dimMin', 'Lights and screens down', 'Before bed', (v) => dur(v)],
 ];
-function stepper(key, fmt) {
+function stepper(key, fmt, after) {
   const [lo, hi, step] = LIMITS[key];
   const out = h('output', { text: fmt(S[key]) });
-  const set = (v) => { S[key] = Math.min(hi, Math.max(lo, Math.round(v / step) * step)); out.textContent = fmt(S[key]); save(); render({ force: true }); };
+  const set = (v) => { S[key] = Math.min(hi, Math.max(lo, Math.round(v / step) * step)); S = clean(S); out.textContent = fmt(S[key]); save(); render({ force: true }); if (after) after(); };
   return h('div', { class: 'stepper' },
     h('button', { type: 'button', 'aria-label': 'Less', onclick: () => set(S[key] - step), text: '−' }),
     out,

@@ -23,6 +23,7 @@ BASE = f'http://127.0.0.1:{PORT}/'
 VERSION = json.load(open(os.path.join(ROOT, 'version.json')))['version']
 SETUP = json.dumps({'wakeWeekday': '07:00', 'wakeWeekend': '08:00', 'cycles': 5, 'setup': True})
 problems = []
+sp = lambda x: (x or '').replace('\u00a0', ' ')
 
 def launch(p):
     try:
@@ -91,7 +92,8 @@ with sync_playwright() as p:
 
     ctx, pg = page_for(b)
     pg.goto(BASE + '?now=2026-12-10T21:20')
-    pg.click('.cycle-opt:nth-child(3)')
+    check(pg.locator('.cycle-opt .n').all_text_contents() == ['3', '4', '5', '6', '7'], 'cycle buttons 3 to 7')
+    pg.click('.cycle-opt:nth-child(4)')
     pg.wait_for_timeout(100)
     check(pg.locator('.d-big').text_content() == '21:45', '6 cycles → 21:45')
     check(json.loads(pg.evaluate("localStorage.getItem('ninety.settings')"))['cycles'] == 6, 'cycle choice is saved')
@@ -145,7 +147,7 @@ with sync_playwright() as p:
         pg.click('#mode-bed'); pg.wait_for_timeout(900)
         check(pg.input_value('#pick') == '22:55', 'Go to bed at starts from now, rounded up')
         check(pg.locator('.d-big').text_content() == '06:40', 'ring centre shows the wake-up in bed mode')
-        check(pg.locator('.cycle-opt .t').all_text_contents() == ['05:10', '06:40', '08:10'], 'cycle buttons show wake-up times')
+        check(pg.locator('.cycle-opt .t').all_text_contents() == ['03:40', '05:10', '06:40', '08:10', '09:40'], 'cycle buttons show wake-up times')
         check('tonight only' in pg.text_content('#night-sub'), 'says tonight only')
         check(pg.locator('#btn-usual').is_visible(), 'Back to usual shown')
         pg.screenshot(path=f'{OUT}/{scheme}-bedmode.png', full_page=True)
@@ -160,6 +162,46 @@ with sync_playwright() as p:
         pg.click('#btn-usual'); pg.wait_for_timeout(200)
         check(pg.input_value('#pick') == '07:00', 'Back to usual works')
         ctx.close()
+
+    # Short night note with 3 cycles.
+    ctx, pg = page_for(b)
+    pg.goto(BASE + '?now=2026-12-10T21:20'); pg.wait_for_selector('#dial svg')
+    pg.click('.cycle-opt:nth-child(1)'); pg.wait_for_timeout(150)
+    check(pg.locator('.d-big').text_content() == '02:15', '3 cycles → 02:15')
+    check('Under the 7 hours' in pg.text_content('#cycles-sum'), 'short-night note under 7 hours')
+    pg.click('.cycle-opt:nth-child(5)'); pg.wait_for_timeout(900)
+    check(pg.locator('.d-arc').count() == 7, '7 arcs for 7 cycles')
+    pg.screenshot(path=f'{OUT}/light-7cycles.png')
+    ctx.close()
+
+    # Naps page at lunchtime.
+    for scheme in ('light', 'dark'):
+        ctx, pg = page_for(b, scheme=scheme)
+        pg.goto(BASE + '?now=2026-12-10T13:32'); pg.wait_for_selector('#dial svg')
+        pg.click('#guide .row:nth-child(4)'); pg.wait_for_selector('#sheet:not([hidden])')
+        check(pg.text_content('.nap-top .pick-show') == '13:35', f'nap starts now, rounded ({scheme})')
+        check(sp(pg.text_content('.nap-timer')) == '25 min' and 'Wake up at 14:00' in pg.text_content('.nap-sub'), '20 min nap: 25 min timer, up 14:00')
+        titles = pg.locator('.adv strong').all_text_contents()
+        check(titles == ['Good time for a nap', 'The classic power nap', 'Try a coffee nap', 'Should you nap at all?'], f'nap advice: {titles}')
+        pg.screenshot(path=f'{OUT}/{scheme}-naps.png', full_page=False)
+        pg.click('.seg-opt:nth-child(1)')
+        check(sp(pg.text_content('.nap-timer')) == '15 min', '10 min nap: 15 min timer')
+        pg.click('.seg-opt:nth-child(3)')
+        check(sp(pg.text_content('.nap-timer')) == '1 h 35' and pg.locator('.adv strong').nth(1).text_content() == 'A full cycle', 'one cycle: 1 h 35 timer')
+        check(pg.locator('.adv strong').nth(2).text_content() == 'Coffee nap', 'coffee nap only for short naps')
+        pg.click('.seg-opt:nth-child(4)')
+        check(pg.locator('.nap-other').is_visible() and pg.locator('.nap-other output').text_content() == '30 min', 'Other shows a 30 min stepper')
+        pg.locator('.nap-other button[aria-label="More"]').click(); pg.locator('.nap-other button[aria-label="More"]').click()
+        check(sp(pg.text_content('.nap-timer')) == '45 min' and pg.locator('.adv strong').nth(1).text_content() == 'You may wake up groggy', 'Other 40 min: groggy warning')
+        pg.screenshot(path=f'{OUT}/{scheme}-naps-other.png', full_page=False)
+        check(json.loads(pg.evaluate("localStorage.getItem('ninety.settings')"))['napMin'] == 40, 'nap length remembered')
+        ctx.close()
+    ctx, pg = page_for(b)
+    pg.goto(BASE + '?now=2026-12-10T16:10'); pg.wait_for_selector('#dial svg')
+    pg.click('#guide .row:nth-child(4)'); pg.wait_for_selector('#sheet:not([hidden])')
+    t = pg.locator('.adv strong').all_text_contents()
+    check(t[0] == 'Too close to bedtime' and t[2] == 'No coffee nap now', f'late nap warnings: {t}')
+    ctx.close()
 
     # Install button: shown in a tab, hidden in home-screen mode.
     ctx, pg = page_for(b)

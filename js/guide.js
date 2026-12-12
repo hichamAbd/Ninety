@@ -23,6 +23,12 @@ const SRC = {
   cbti: { label: 'AASM, CBT for insomnia (patient sheet)', url: 'https://aasm.org/wp-content/uploads/2017/09/PFS_Example.pdf' },
   napTen: { label: 'Brooks and Lack, Sleep, 2006', url: 'https://pubmed.ncbi.nlm.nih.gov/16796222/' },
   napWhen: { label: 'NPR Life Kit, How to take a refreshing nap, 2024', url: 'https://www.npr.org/2024/02/26/1199886001/how-to-take-the-perfect-nap' },
+  napEight: { label: 'Sleep Foundation, Napping tips', url: 'https://www.sleepfoundation.org/shift-work-disorder/tips/napping' },
+  napIdeal: { label: 'Sleep Foundation, Napping', url: 'https://sleepfoundation.org/sleep-hygiene/napping' },
+  napAfterBad: { label: 'Sleep Foundation, How napping works', url: 'https://www.sleepfoundation.org/how-sleep-works/napping' },
+  coffeeNap: { label: 'Reyner and Horne, Psychophysiology, 1997', url: 'https://pubmed.ncbi.nlm.nih.gov/9401427/' },
+  caffeineAbsorb: { label: 'One cup of coffee and driving, Psychopharmacology, 2012', url: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC3382640/' },
+  napInsomnia: { label: 'AASM, Treatments for insomnia (patient guide)', url: 'https://aasm.org/wp-content/uploads/2021/08/Behavioral-and-Psychological-Treatments-for-Insomnia-Patient-Guide.pdf' },
   appleSleep: { label: 'Apple Support, Use Sleep on iPhone', url: 'https://support.apple.com/108906' },
   appleSchedule: { label: 'iPhone User Guide, Change sleep schedules', url: 'https://support.apple.com/guide/iphone/iph304a683a0/ios' },
 };
@@ -101,13 +107,8 @@ export const GUIDE = {
   },
   naps: {
     title: 'Naps',
-    body: () => [
-      'Short is best. In a lab study, a 10-minute nap made people more alert straight away, while a 5-minute one did little.',
-      'Waking after about 20 minutes, before deep sleep, or after a full cycle means less grogginess. Waking in between, in deep sleep, can leave you foggy for a while.',
-      'If you sleep at night, nap between noon and 3 pm. Later naps can push tonight’s sleep back.',
-      'The times below include 5 minutes to fall asleep. Set a timer on your phone.',
-    ],
-    sources: [SRC.napTen, SRC.inertia, SRC.napWhen],
+    body: () => [],
+    sources: [SRC.napTen, SRC.inertia, SRC.napIdeal, SRC.napWhen, SRC.napEight, SRC.napAfterBad, SRC.coffeeNap, SRC.caffeineAbsorb, SRC.napInsomnia],
   },
   alarm: {
     title: 'Put these times on your iPhone',
@@ -116,4 +117,31 @@ export const GUIDE = {
     ],
     sources: [SRC.appleSleep, SRC.appleSchedule],
   },
+};
+
+// ---------- the Naps page: advice for the nap picked ----------
+// Each item: [tone, title, text]. tone: good, warn, tip or info.
+export const NAP_ADVICE = {
+  timing: (n, p) => ({
+    window: ['good', 'Good time for a nap', `Between noon and 3 pm is best if you sleep at night, and this one ends more than 8 hours before tonight’s bedtime (${hm(p.bed)}).`],
+    early: ['info', 'Best after lunch', 'Naps work best between noon and 3 pm. After a short night, a nap earlier in the day can still help with daytime sleepiness.'],
+    ok: ['info', 'A little late, but fine', `It’s after 3 pm, but the nap ends more than 8 hours before tonight’s bedtime (${hm(p.bed)}).`],
+    late: ['warn', 'Too close to bedtime', `Tonight’s bedtime is ${hm(p.bed)}. Experts suggest napping 8 hours or more before bed, so waking by ${hm(n.latest)}. A late nap can make it harder to fall asleep tonight.`],
+    night: ['warn', 'Your night has started', `It’s past tonight’s bedtime (${hm(p.bed)}): this would be sleep, not a nap. If you’re lying awake, see Can’t sleep? in the Guide.`],
+  }[n.timing]),
+  length: (n, s) => ({
+    short: n.napMin <= 15
+      ? ['good', 'Short and quick', 'In a lab study, a 10-minute nap made people more alert straight away, while a 5-minute one did little.']
+      : ['good', 'The classic power nap', 'Short enough to wake before deep sleep, so you’re less likely to feel groggy.'],
+    ok: ['good', 'A good length', 'A nap of 20 to 30 minutes should leave you refreshed without falling into deep sleep.'],
+    groggy: ['warn', 'You may wake up groggy', 'Sleep gets deeper the longer you nap, reaching deep sleep in about an hour. Waking from it can leave you foggy for a while. 20 minutes or a full cycle is easier.'],
+    cycle: ['good', 'A full cycle', `Waking after about one cycle (${s.cycleMin} min) usually means waking from light sleep, so grogginess is milder and passes sooner.`],
+    long: ['warn', 'A long nap', 'A nap uses up some of the sleepiness you need at bedtime. Unless you’re making up for a short night, keep it shorter.'],
+  }[n.length]),
+  coffee: (n, p) => (!n.coffeeFits
+    ? ['info', 'Coffee nap', 'A coffee nap pairs a coffee with a short nap of 20 minutes or less. Pick 10 or 20 minutes to try it.']
+    : n.coffeeTooLate
+      ? ['warn', 'No coffee nap now', `It’s past tonight’s last coffee (${hm(p.coffee)}). A plain nap is fine.`]
+      : ['tip', 'Try a coffee nap', 'Drink a coffee just before you lie down. Caffeine takes a while to be absorbed, so it starts working around when you wake. In a driving-simulator study, coffee plus a short nap cut sleepy-driving incidents far more than coffee alone.']),
+  whether: () => ['info', 'Should you nap at all?', 'If you sleep badly at night, skip naps: sleep doctors cut back daytime naps in insomnia treatment so you’re sleepier at bedtime. If you sleep well and a nap helps, keep it at the same time each day.'],
 };

@@ -1,6 +1,6 @@
 // Run: node tests/plan.test.js (Node 20+, time zone Europe/Paris for the clock-change test).
 import assert from 'node:assert/strict';
-import { DEFAULTS, clean, planFor, planTonight, resolveTonight, options, defaultBedTime, moment, steps, nextWake, naps, hm, dur as rawDur, left as rawLeft, wakeGap } from '../js/plan.js';
+import { DEFAULTS, clean, planFor, planTonight, resolveTonight, options, defaultBedTime, moment, steps, nextWake, napStart, napDefaultTime, napPlan, fittingCycles, hm, dur as rawDur, left as rawLeft, wakeGap } from '../js/plan.js';
 const sp = (x) => x.replace(/\u00a0/g, ' ');
 const dur = (m) => sp(rawDur(m));
 const left = (a, b) => sp(rawLeft(a, b));
@@ -85,7 +85,7 @@ t('tonight only: a picked wake-up', () => {
   const p = planTonight(at('2026-12-10T21:05'), S, o);
   assert.equal(p.mode, 'wake'); assert.equal(hm(p.wake), '06:00'); assert.equal(p.wake.getDate(), 11); assert.equal(hm(p.bed), '22:15');
   assert.equal(hm(p.dim), '21:15'); // the steps follow the picked time
-  assert.deepEqual(options(at('2026-12-10T21:05'), S, o).map((x) => hm(x.bed)), ['23:45', '22:15', '20:45']);
+  assert.deepEqual(options(at('2026-12-10T21:05'), S, o).map((x) => hm(x.bed)), ['01:15', '23:45', '22:15', '20:45', '19:15']);
   assert.equal(resolveTonight(at('2026-12-11T06:00'), S, o), null); // ends at the wake-up
   assert.equal(hm(planTonight(at('2026-12-11T06:30'), S, o).wake), '07:00'); // after it: back to usual (Friday 07:00)
   assert.equal(hm(planTonight(at('2026-12-11T09:00'), S, o).wake), '08:00'); // and Saturday's weekend time
@@ -96,7 +96,7 @@ t('tonight only: a picked bedtime', () => {
   const o = { mode: 'bed', time: '23:00', setAt: +at('2026-12-10T22:50') };
   const p = planTonight(at('2026-12-10T22:55'), S, o);
   assert.equal(p.mode, 'bed'); assert.equal(hm(p.bed), '23:00'); assert.equal(hm(p.wake), '06:45');
-  assert.deepEqual(options(at('2026-12-10T22:55'), S, o).map((x) => hm(x.wake)), ['05:15', '06:45', '08:15']);
+  assert.deepEqual(options(at('2026-12-10T22:55'), S, o).map((x) => hm(x.wake)), ['03:45', '05:15', '06:45', '08:15', '09:45']);
   assert.equal(moment(at('2026-12-10T23:40'), S, o).kind, 'late'); assert.equal(moment(at('2026-12-10T23:40'), S, o).at, null);
   assert.equal(resolveTonight(at('2026-12-11T06:45'), S, o), null);
   // Picked a little after the fact still means tonight.
@@ -112,16 +112,46 @@ t('Go to bed at starts from now in the evening, else the usual bedtime', () => {
   assert.equal(defaultBedTime(at('2026-12-11T01:12'), S), '01:15');
 });
 
-t('naps', () => {
-  const nap = naps(at('2026-12-10T13:30'), S);
-  assert.equal(hm(nap.short), '13:55'); assert.equal(hm(nap.full), '15:05'); assert.equal(nap.late, false);
-  assert.equal(naps(at('2026-12-10T16:10'), S).late, true);
+t('3 to 7 cycles, only those that fit on the 12-hour ring', () => {
+  assert.deepEqual(fittingCycles(S), [3, 4, 5, 6, 7]);
+  assert.deepEqual(fittingCycles({ ...S, cycleMin: 110, latencyMin: 20 }), [3, 4, 5, 6]); // 7 × 110 + 20 > 700
+  assert.equal(clean({ ...S, cycles: 7, cycleMin: 110, latencyMin: 20 }).cycles, 6);
+  assert.equal(hm(planFor(at('2026-12-10T18:00'), S, 3).bed), '02:15');
+  assert.equal(hm(planFor(at('2026-12-10T18:00'), S, 7).bed), '20:15');
+});
+
+t('naps: timer, timing, length, coffee', () => {
+  const now = at('2026-12-10T13:32');
+  assert.equal(napDefaultTime(now), '13:35');
+  const start = napStart('13:35', now);
+  const night = planFor(start, S); // bed 23:15, last coffee 14:15
+  let n = napPlan(start, 20, S, night);
+  assert.equal(n.timerMin, 25); assert.equal(hm(n.wake), '14:00');
+  assert.equal(n.timing, 'window'); assert.equal(n.length, 'short'); assert.equal(n.coffeeFits, true); assert.equal(n.coffeeTooLate, false);
+  assert.equal(napPlan(start, 45, S, night).length, 'groggy');
+  assert.equal(napPlan(start, 90, S, night).length, 'cycle');
+  assert.equal(napPlan(start, 30, S, night).length, 'ok');
+  assert.equal(napPlan(start, 120, S, night).length, 'long');
+  assert.equal(napPlan(start, 45, S, night).coffeeFits, false);
+  const late = napStart('15:10', now);
+  n = napPlan(late, 20, S, planFor(late, S));
+  assert.equal(n.timing, 'late'); assert.equal(hm(n.latest), '15:15'); assert.equal(n.coffeeTooLate, true); // 15:35 > 15:15
+  const morning = at('2026-12-10T10:00');
+  assert.equal(napPlan(morning, 20, S, planFor(morning, S)).timing, 'early');
+  // Friday: weekend bedtime 00:15, so a 15:30 nap ending 15:55 is still 8 h before bed
+  const fri = at('2026-12-11T15:30');
+  assert.equal(napPlan(fri, 20, S, planFor(fri, S)).timing, 'ok');
+  // A nap time a little in the past still means today
+  assert.equal(napStart('13:00', at('2026-12-10T13:20')).getDate(), 10);
+  // In the night: this is sleep, not a nap
+  const night2 = at('2026-12-11T00:30');
+  assert.equal(napPlan(night2, 20, S, planFor(night2, S)).timing, 'night');
 });
 
 t('settings are cleaned', () => {
   const c = clean({ wakeWeekday: '6:30', wakeWeekend: 'nope', cycles: 9, cycleMin: 93, latencyMin: -4, coffeeH: '8', mealH: 2.3, dimMin: 100, extra: 1 });
   assert.equal(c.wakeWeekday, '06:30'); assert.equal(c.wakeWeekend, DEFAULTS.wakeWeekend);
-  assert.equal(c.cycles, 6); assert.equal(c.cycleMin, 95); assert.equal(c.latencyMin, 5); assert.equal(c.coffeeH, 8);
+  assert.equal(c.cycles, 7); assert.equal(c.cycleMin, 95); assert.equal(c.latencyMin, 5); assert.equal(c.coffeeH, 8);
   assert.equal(c.mealH, 2.5); assert.equal(c.dimMin, 105); assert.equal(c.extra, undefined);
   assert.equal(wakeGap({ wakeWeekday: '07:00', wakeWeekend: '09:30' }), 150);
 });

@@ -9,11 +9,12 @@ A bedtime guide built on sleep cycles. Tell it when you get up; it works out ton
 ## What it does
 
 - **Start from either end:** pick "Wake up at" or "Go to bed at" and a time, for tonight only.
-- **The ring:** a clock face with one arc per cycle, from bedtime to wake-up. Pick 4, 5 or 6 cycles.
+- **The ring:** a clock face with one arc per cycle, from bedtime to wake-up. Pick 3 to 7 cycles.
 - **A card that follows your day:** daylight in the morning, the last-coffee countdown, the last meal, lights down, then bedtime. If you miss bedtime, it tells you the next good one.
 - **Tonight's steps,** each with why it helps and its sources.
 - **Weekday and weekend wake-up times,** with a nudge to keep them within an hour.
-- **Guide:** why whole cycles, why a fixed wake-up time, what to do when you can't sleep, naps, and how to put the times into your iPhone's Sleep schedule.
+- **Naps:** pick when you lie down and how long (10 min, 20 min, one cycle or your own length): it gives the timer to set and advice on timing, length, coffee naps and whether to nap at all.
+- **Guide:** why whole cycles, why a fixed wake-up time, what to do when you can't sleep, and how to put the times into your iPhone's Sleep schedule.
 
 ## What it stores
 

@@ -4,22 +4,30 @@
 export const DEFAULTS = Object.freeze({
   wakeWeekday: '07:00',
   wakeWeekend: '08:00',
-  cycles: 5,        // cycles tonight: 4, 5 or 6
+  cycles: 5,        // cycles tonight: 3 to 7
   cycleMin: 90,     // length of one cycle, minutes
   latencyMin: 15,   // time to fall asleep, minutes
   coffeeH: 9,       // last coffee, hours before bed
   mealH: 3,         // last big meal, hours before bed
   dimMin: 60,       // lights and screens down, minutes before bed
+  napMin: 20,       // last nap length picked on the Naps page
 });
 
 export const LIMITS = Object.freeze({
-  cycles: [4, 6, 1],
+  cycles: [3, 7, 1],
   cycleMin: [70, 120, 5],
   latencyMin: [5, 45, 5],
   coffeeH: [4, 12, 1],
   mealH: [1, 4, 0.5],
   dimMin: [30, 120, 15],
+  napMin: [5, 180, 5],
 });
+
+/** The ring is a 12-hour face, so a night (falling asleep + cycles) must stay under 11 h 40. */
+export const MAX_NIGHT_MIN = 700;
+export const CYCLE_CHOICES = [3, 4, 5, 6, 7];
+/** The cycle counts that fit on the ring with these settings. */
+export const fittingCycles = (s) => CYCLE_CHOICES.filter((c) => c * s.cycleMin + s.latencyMin <= MAX_NIGHT_MIN);
 
 const MIN = 60000;
 
@@ -41,6 +49,8 @@ export function clean(s) {
     const v = Number(s[k]);
     if (Number.isFinite(v)) out[k] = Math.min(hi, Math.max(lo, Math.round(v / step) * step));
   }
+  const fit = fittingCycles(out);
+  if (!fit.includes(out.cycles)) out.cycles = Math.min(Math.max(out.cycles, fit[0]), fit[fit.length - 1]);
   return out;
 }
 
@@ -102,7 +112,7 @@ export function planFor(now, s, cycles = s.cycles) {
 // wake-up has passed, so the next day starts again from the usual times.
 
 /** The first moment at `hhmm` after `after` (local time; a clock change is handled). */
-function occurrenceAfter(hhmm, after) {
+export function occurrenceAfter(hhmm, after) {
   const m = toMinutes(hhmm);
   for (let i = 0; i < 3; i++) {
     const d = new Date(after.getFullYear(), after.getMonth(), after.getDate() + i, Math.floor(m / 60), m % 60, 0, 0);
@@ -138,9 +148,9 @@ export function planTonight(now, s, o, cycles = s.cycles) {
   return around(r.at, plus(r.at, s.latencyMin + cycles * s.cycleMin), cycles, s, { mode: 'bed' });
 }
 
-/** The three cycle buttons: bedtime and wake-up for 4, 5 and 6 cycles. */
+/** The cycle buttons: bedtime and wake-up for 3 to 7 cycles (those that fit on the ring). */
 export function options(now, s, o) {
-  return [4, 5, 6].map((c) => { const p = planTonight(now, s, o, c); return { cycles: c, bed: p.bed, wake: p.wake }; });
+  return fittingCycles(s).map((c) => { const p = planTonight(now, s, o, c); return { cycles: c, bed: p.bed, wake: p.wake }; });
 }
 
 /** Where "Go to bed at" starts: now (rounded up to 5 min) in the evening and night, else the usual bedtime. */
@@ -153,12 +163,40 @@ export function defaultBedTime(now, s) {
   return hm(p.bed);
 }
 
-/** Naps: a short one (20 min asleep) and a full cycle, each with 5 min to fall asleep. */
-export function naps(now, s) {
+// ---------- naps ----------
+export const NAP_FALL_ASLEEP = 5; // minutes added to the timer to fall asleep
+export const NAP_PRESETS = [10, 20]; // plus one full cycle and any length
+
+/** When a nap that starts at `hhmm` begins: the next such time, or one up to 3 h ago. */
+export function napStart(hhmm, now) {
+  return occurrenceAfter(hhmm, minus(now, 180));
+}
+
+/** Where "Lie down at" starts: now, rounded up to 5 minutes. */
+export function napDefaultTime(now) {
+  return hm(new Date(Math.ceil(now.getTime() / (5 * MIN)) * 5 * MIN));
+}
+
+/**
+ * Everything the Naps page shows for a nap of `napMin` minutes starting at `start`,
+ * given the night that follows it (`plan`: its bedtime and last-coffee time).
+ * timing: 'window' (noon to 3 pm), 'early' (before noon), 'ok' (after 3 pm but 8 h or more
+ *         before bed), 'late' (ends less than 8 h before bed), 'night' (the night has started).
+ * length: 'short' (up to 20), 'ok' (up to 30), 'groggy' (35 to 75: may wake from deep sleep),
+ *         'cycle' (within 10 min of a full cycle), 'long' (more than a cycle).
+ */
+export function napPlan(start, napMin, s, plan) {
+  const timerMin = napMin + NAP_FALL_ASLEEP;
+  const wake = plus(start, timerMin);
+  const latest = minus(plan.bed, 8 * 60); // nap 8 hours or more before bed
+  const h = start.getHours() + start.getMinutes() / 60;
+  const timing = start >= plan.bed ? 'night' : wake > latest ? 'late' : h < 12 ? 'early' : h < 15 ? 'window' : 'ok';
+  const near = Math.abs(napMin - s.cycleMin) <= 10;
+  const length = napMin <= 20 ? 'short' : napMin <= 30 ? 'ok' : near ? 'cycle' : napMin < s.cycleMin ? 'groggy' : 'long';
   return {
-    short: plus(now, 5 + 20),
-    full: plus(now, 5 + s.cycleMin),
-    late: now.getHours() >= 15, // later naps can push tonight's sleep back
+    start, napMin, timerMin, wake, latest, timing, length,
+    coffeeFits: napMin <= 20,      // a coffee nap is a short nap
+    coffeeTooLate: start > plan.coffee, // past tonight's last coffee
   };
 }
 
