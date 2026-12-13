@@ -306,6 +306,9 @@ input[type="time"] {
 .today-hint .chev { margin-left: auto; }
 
 /* ---------- Today page ---------- */
+.today-target { margin-top: 16px; padding: 14px 16px 10px; text-align: center; }
+.target-note { font-size: 14px; color: var(--muted); margin-top: 6px; }
+.today-target .text-btn { min-height: 40px; font-size: 14px; }
 .today-sum { margin-top: 16px; padding: 16px; }
 .today-sum .adv { border-top: 0; padding: 0; }
 .today-notes { margin-top: 4px; }

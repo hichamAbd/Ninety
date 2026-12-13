@@ -7,7 +7,7 @@ import {
 import { dialSVG } from './dial.js';
 import { GUIDE, NAP_ADVICE, TODAY_ADVICE, COFFEE_SIZE } from './guide.js';
 
-const APP_VERSION = 4; // also in version.json and the cache name in sw.js: bump all three together
+const APP_VERSION = 5; // also in version.json and the cache name in sw.js: bump all three together
 const KEY = 'ninety.settings'; // every key starts with "ninety": all his apps share one web address
 const TONIGHT_KEY = 'ninety.tonight'; // a wake-up or bedtime picked at the top, for tonight only
 const LOG_KEY = 'ninety.today'; // today's naps, coffees and wake-up time; starts empty each day
@@ -245,15 +245,26 @@ function timeRow(label, sub, time, good = false) {
 
 // ---------- shared pieces: a time field with Now, and the nap length choice ----------
 /** A big time drawn in the app's type, the phone's picker on top, and a Now button. */
-function timeField(label, value, onPick, { small = true } = {}) {
+/**
+ * A big time drawn in the app's type, the phone's picker on top, and (unless `withNow` is false)
+ * a Now button. With `live` false, `onPick` waits for the picker to close (`change`), so a page
+ * that redraws itself doesn't pull the wheel away mid-scroll.
+ */
+function timeField(label, value, onPick, { small = true, withNow = true, live = true } = {}) {
   let v = value;
   const show = h('span', { class: 'pick-show', text: v, 'aria-hidden': 'true' });
   const input = h('input', { type: 'time', value: v, 'aria-label': label, required: true });
   const set = (x, fromNow = false) => { v = x; input.value = x; show.textContent = x; onPick(x, fromNow); };
-  input.addEventListener('input', () => { if (toMinutes(input.value) != null) set(input.value); });
-  input.addEventListener('change', () => { if (toMinutes(input.value) == null) input.value = v; });
+  input.addEventListener('input', () => {
+    if (toMinutes(input.value) == null) return;
+    if (live) set(input.value); else show.textContent = input.value;
+  });
+  input.addEventListener('change', () => {
+    if (toMinutes(input.value) == null) { input.value = v; show.textContent = v; return; }
+    if (!live && input.value !== v) set(input.value);
+  });
   input.addEventListener('click', () => { try { input.showPicker(); } catch { /* native tap behaviour */ } });
-  const nowBtn = h('button', { class: 'now-btn', type: 'button', 'aria-label': `${label}: now`, text: 'Now', onclick: () => set(hm(now()), true) });
+  const nowBtn = withNow ? h('button', { class: 'now-btn', type: 'button', 'aria-label': `${label}: now`, text: 'Now', onclick: () => set(hm(now()), true) }) : null;
   const el = h('div', { class: 'form-pick' },
     h('label', { class: `pick${small ? ' pick-small' : ''}` }, h('span', { class: 'nap-pick-label', text: label }), show, input),
     nowBtn);
@@ -349,6 +360,26 @@ function renderToday() {
   page.append(
     h('h1', { class: 'page-title', text: 'Today' }),
     h('p', { class: 'page-sub', text: 'Your naps, coffees and wake-up time, and what they mean for tonight. The list starts empty again each morning.' }));
+
+  // Target wake-up: the same setting as "Wake up at" on Tonight (tonight only).
+  const usualWake = planFor(t, S).wake;
+  const field = timeField('Target wake-up', hm(wake), (x) => {
+    const at = now();
+    if (x === hm(planFor(at, S).wake)) setTonight(null);
+    else setTonight({ mode: 'wake', time: x, setAt: at.getTime() });
+    refresh();
+  }, { withNow: false, live: false });
+  const whose = tn.plan.mode === 'usual'
+    ? `${dayName(wake)} morning, your usual ${tn.plan.weekend ? 'weekend' : 'weekday'} time`
+    : tn.plan.mode === 'wake'
+      ? `${dayName(wake)} morning, tonight only`
+      : `${dayName(wake)} morning, from going to bed at ${hm(tn.plan.bed)}`;
+  const target = h('div', { class: 'card today-target' }, field.el, h('p', { class: 'target-note', text: whose }));
+  if (tn.plan.mode !== 'usual') {
+    target.append(h('button', { class: 'text-btn', type: 'button', text: `Back to your usual wake-up (${hm(usualWake)})`,
+      onclick: () => { setTonight(null); refresh(); } }));
+  }
+  page.append(target);
 
   const sum = TODAY_ADVICE.summary(tn, wake);
   if (sum) page.append(h('div', { class: 'card today-sum' }, h('ul', { class: 'advice' }, adviceItem(sum))));

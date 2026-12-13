@@ -14,7 +14,7 @@ A bedtime guide built on sleep cycles. Tell it when you get up; it works out ton
 - **Tonight's steps,** each with why it helps and its sources.
 - **Weekday and weekend wake-up times,** with a nudge to keep them within an hour.
 - **Three tabs:** Tonight, Naps and Today.
-- **Today:** add when you woke up, your coffees and naps; it tells you how they may affect tonight. The list starts empty again each morning.
+- **Today:** set a target wake-up time, add when you woke up, your coffees and naps; it tells you how they may affect tonight. The list starts empty again each morning.
 - **Naps:** pick when you lie down and how long (10 min, 20 min, one cycle or your own length): it gives the timer to set and advice on timing, length, coffee naps and whether to nap at all.
 - **Guide:** why whole cycles, why a fixed wake-up time, what to do when you can't sleep, and how to put the times into your iPhone's Sleep schedule.
 

@@ -257,6 +257,23 @@ with sync_playwright() as p:
         check(pg.locator('#page-today').is_visible(), 'hint opens Today')
         ctx.close()
 
+    # Target wake-up on Today: shared with Tonight's "Wake up at".
+    for scheme in ('light', 'dark'):
+        ctx, pg = page_for(b, scheme=scheme)
+        pg.goto(BASE + '?now=2026-12-10T20:00'); pg.wait_for_selector('#dial svg')
+        pg.click('#tab-today'); pg.wait_for_selector('#page-today:not([hidden]) .today-target')
+        check(pg.text_content('.today-target .pick-show') == '07:00' and 'Friday morning, your usual weekday time' in pg.text_content('.target-note'), f'target shows the usual wake-up ({scheme})')
+        check(pg.locator('.today-target .now-btn').count() == 0, 'no Now button on the target')
+        pg.fill('.today-target input[type=time]', '06:00'); pg.dispatch_event('.today-target input[type=time]', 'change'); pg.wait_for_timeout(150)
+        check('tonight only' in pg.text_content('.target-note') and pg.locator('.today-target .text-btn').is_visible(), 'target 06:00: tonight only, with Back to usual')
+        pg.screenshot(path=f'{OUT}/{scheme}-today-target.png')
+        pg.click('#tab-tonight'); pg.wait_for_timeout(200)
+        check(pg.input_value('#pick') == '06:00' and pg.locator('.d-big').text_content() == '22:15', 'Tonight follows the target (bed 22:15)')
+        pg.click('#tab-today'); pg.wait_for_selector('#page-today:not([hidden]) .today-target')
+        pg.click('.today-target .text-btn'); pg.wait_for_timeout(150)
+        check(pg.text_content('.today-target .pick-show') == '07:00' and pg.evaluate("localStorage.getItem('ninety.tonight')") is None, 'Back to usual from Today')
+        ctx.close()
+
     # The Naps page can add a nap to today's list.
     ctx, pg = page_for(b)
     pg.goto(BASE + '?now=2026-12-10T13:32'); pg.wait_for_selector('#dial svg')
