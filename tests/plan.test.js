@@ -1,6 +1,6 @@
 // Run: node tests/plan.test.js (Node 20+, time zone Europe/Paris for the clock-change test).
 import assert from 'node:assert/strict';
-import { DEFAULTS, clean, planFor, planTonight, resolveTonight, options, defaultBedTime, moment, steps, nextWake, napStart, napDefaultTime, napPlan, fittingCycles, hm, dur as rawDur, left as rawLeft, wakeGap } from '../js/plan.js';
+import { DEFAULTS, clean, planFor, planTonight, resolveTonight, options, defaultBedTime, moment, steps, nextWake, napStart, napDefaultTime, napPlan, fittingCycles, dayKey, cleanLog, onDay, coffeeTone, todayNotes, hm, dur as rawDur, left as rawLeft, wakeGap } from '../js/plan.js';
 const sp = (x) => x.replace(/\u00a0/g, ' ');
 const dur = (m) => sp(rawDur(m));
 const left = (a, b) => sp(rawLeft(a, b));
@@ -146,6 +146,48 @@ t('naps: timer, timing, length, coffee', () => {
   // In the night: this is sleep, not a nap
   const night2 = at('2026-12-11T00:30');
   assert.equal(napPlan(night2, 20, S, planFor(night2, S)).timing, 'night');
+});
+
+t('today: days run from 04:00 to 03:59', () => {
+  assert.equal(dayKey(at('2026-12-11T01:30')), dayKey(at('2026-12-10T12:00')));
+  assert.equal(dayKey(at('2026-12-11T04:00')), dayKey(at('2026-12-11T22:00')));
+  const day = dayKey(at('2026-12-10T12:00'));
+  assert.equal(onDay('23:30', day).getDate(), 10); assert.equal(onDay('01:15', day).getDate(), 11);
+  const raw = { day, woke: '7:05', items: [
+    { id: 'a', type: 'coffee', at: +at('2026-12-10T17:00'), size: 'regular' },
+    { id: 'b', type: 'coffee', at: +at('2026-12-09T17:00'), size: 'regular' }, // another day
+    { id: 'c', type: 'nap', at: +at('2026-12-10T13:00'), min: 20 },
+    { id: 'd', type: 'tea', at: +at('2026-12-10T13:00') }] };
+  const log = cleanLog(raw, at('2026-12-10T20:00'));
+  assert.equal(log.items.length, 2); assert.equal(log.items[0].id, 'c'); assert.equal(log.woke, '07:05');
+  assert.equal(cleanLog(raw, at('2026-12-11T05:00')).items.length, 0); // next day: empty again
+});
+
+t('today: coffee by size and hours before bed', () => {
+  assert.equal(coffeeTone('small', 5), 'good'); assert.equal(coffeeTone('small', 3), 'warn');
+  assert.equal(coffeeTone('regular', 9), 'good'); assert.equal(coffeeTone('regular', 6), 'info'); assert.equal(coffeeTone('regular', 3.5), 'warn');
+  assert.equal(coffeeTone('strong', 13), 'good'); assert.equal(coffeeTone('strong', 10), 'info'); assert.equal(coffeeTone('strong', 8), 'warn');
+});
+
+t('today: notes and the summary (advice only, bedtime unchanged)', () => {
+  const now = at('2026-12-10T20:00'); const day = dayKey(now);
+  let tn = todayNotes(now, S, null, cleanLog({ day, woke: null, items: [] }, now));
+  assert.equal(tn.summary, 'empty'); assert.equal(hm(tn.plan.bed), '23:15');
+  const log = cleanLog({ day, woke: '08:20', items: [
+    { id: '1', type: 'coffee', at: +at('2026-12-10T09:00'), size: 'regular' },
+    { id: '2', type: 'coffee', at: +at('2026-12-10T17:00'), size: 'regular' },
+    { id: '3', type: 'nap', at: +at('2026-12-10T16:30'), min: 60 }] }, now);
+  tn = todayNotes(now, S, null, log);
+  assert.equal(tn.summary, 'harder'); assert.equal(hm(tn.nextStart), '00:45'); assert.equal(hm(tn.plan.bed), '23:15');
+  const by = Object.fromEntries(tn.notes.map((n) => [n.kind, n]));
+  assert.equal(by.woke.tone, 'warn'); assert.equal(by.woke.diff, 80);
+  assert.equal(by.coffee.tone, 'info'); assert.equal(hm(by.coffee.at), '17:00'); assert.equal(by.coffee.count, 2); // 6 h 15 before bed
+  assert.equal(by.nap.tone, 'warn'); assert.equal(by.nap.timing, 'late');
+  const fine = cleanLog({ day, woke: '07:10', items: [{ id: '1', type: 'coffee', at: +at('2026-12-10T08:30'), size: 'strong' }, { id: '2', type: 'nap', at: +at('2026-12-10T13:00'), min: 20 }] }, now);
+  tn = todayNotes(now, S, null, fine);
+  assert.equal(tn.summary, 'clear'); assert.ok(tn.notes.every((n) => n.tone === 'good'));
+  const early = todayNotes(now, S, null, cleanLog({ day, woke: '05:30', items: [] }, now));
+  assert.equal(early.notes[0].early, true); assert.equal(hm(early.earlierStart), '21:45');
 });
 
 t('settings are cleaned', () => {

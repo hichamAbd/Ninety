@@ -102,8 +102,8 @@ with sync_playwright() as p:
 
     # Sheets
     for sel, name, expect in [('.now-why', 'why', None),
-                              ('#guide .row:nth-child(3)', 'cantsleep', 'Can’t sleep?'), ('#guide .row:nth-child(4)', 'naps', 'Naps'),
-                              ('#guide .row:nth-child(5)', 'alarm', 'Put these times on your iPhone'), ('#btn-settings', 'settings', 'Settings')]:
+                              ('#guide .row:nth-child(3)', 'cantsleep', 'Can’t sleep?'),
+                              ('#guide .row:nth-child(4)', 'alarm', 'Put these times on your iPhone'), ('#btn-settings', 'settings', 'Settings')]:
         pg.click(sel); pg.wait_for_selector('#sheet:not([hidden])')
         title = pg.text_content('#sheet-title')
         check(expect is None or title == expect, f'sheet opens: {title}')
@@ -178,7 +178,7 @@ with sync_playwright() as p:
     for scheme in ('light', 'dark'):
         ctx, pg = page_for(b, scheme=scheme)
         pg.goto(BASE + '?now=2026-12-10T13:32'); pg.wait_for_selector('#dial svg')
-        pg.click('#guide .row:nth-child(4)'); pg.wait_for_selector('#sheet:not([hidden])')
+        pg.click('#tab-naps'); pg.wait_for_selector('#page-naps:not([hidden]) .nap-timer')
         check(pg.text_content('.nap-top .pick-show') == '13:35', f'nap starts now, rounded ({scheme})')
         check(sp(pg.text_content('.nap-timer')) == '25 min' and 'Wake up at 14:00' in pg.text_content('.nap-sub'), '20 min nap: 25 min timer, up 14:00')
         titles = pg.locator('.adv strong').all_text_contents()
@@ -198,9 +198,82 @@ with sync_playwright() as p:
         ctx.close()
     ctx, pg = page_for(b)
     pg.goto(BASE + '?now=2026-12-10T16:10'); pg.wait_for_selector('#dial svg')
-    pg.click('#guide .row:nth-child(4)'); pg.wait_for_selector('#sheet:not([hidden])')
-    t = pg.locator('.adv strong').all_text_contents()
+    pg.click('#tab-naps'); pg.wait_for_selector('#page-naps:not([hidden]) .nap-timer')
+    t = pg.locator('#page-naps .adv strong').all_text_contents()
     check(t[0] == 'Too close to bedtime' and t[2] == 'No coffee nap now', f'late nap warnings: {t}')
+    ctx.close()
+
+    # Now button on Tonight: go to bed now.
+    ctx, pg = page_for(b)
+    pg.goto(BASE + '?now=2026-12-10T22:52'); pg.wait_for_selector('#dial svg')
+    pg.click('#btn-now'); pg.wait_for_timeout(300)
+    check(pg.get_attribute('#mode-bed', 'aria-checked') == 'true' and pg.input_value('#pick') == '22:52', 'Now: go to bed at the current time')
+    check(pg.locator('.d-big').text_content() == '06:37', 'Now: wake-up 06:37 for 5 cycles')
+    # Now on the Naps page
+    pg.click('#tab-naps'); pg.wait_for_selector('#page-naps:not([hidden]) .nap-timer')
+    pg.fill('#page-naps input[type=time]', '14:00'); pg.dispatch_event('#page-naps input[type=time]', 'input')
+    check(pg.text_content('#page-naps .pick-show') == '14:00', 'nap time can be changed')
+    pg.click('#page-naps .now-btn')
+    check(pg.text_content('#page-naps .pick-show') == '22:52', 'Now on the Naps page')
+    ctx.close()
+
+    # Today: add a wake-up, a coffee and a nap; advice; hint on Tonight; remove and undo.
+    for scheme in ('light', 'dark'):
+        ctx, pg = page_for(b, scheme=scheme)
+        pg.goto(BASE + '?now=2026-12-10T20:00'); pg.wait_for_selector('#dial svg')
+        check(pg.locator('#today-hint').is_hidden(), 'no Today hint with an empty list')
+        pg.click('#tab-today'); pg.wait_for_selector('#page-today:not([hidden]) .log')
+        check(pg.locator('.log-empty').is_visible(), f'Today starts empty ({scheme})')
+        if scheme == 'light': pg.screenshot(path=f'{OUT}/light-today-empty.png')
+        pg.click('.add-btn:has-text("Woke up")'); pg.wait_for_selector('#sheet:not([hidden])')
+        pg.fill('#sheet input[type=time]', '08:20'); pg.dispatch_event('#sheet input[type=time]', 'input')
+        pg.click('#sheet button:has-text("Save")'); pg.wait_for_selector('#sheet', state='hidden')
+        pg.click('.add-btn:has-text("Coffee")'); pg.wait_for_selector('#sheet:not([hidden])')
+        pg.fill('#sheet input[type=time]', '17:00'); pg.dispatch_event('#sheet input[type=time]', 'input')
+        pg.screenshot(path=f'{OUT}/{scheme}-add-coffee.png')
+        pg.click('#sheet button:has-text("Add coffee")'); pg.wait_for_selector('#sheet', state='hidden')
+        pg.click('.add-btn:has-text("Nap")'); pg.wait_for_selector('#sheet:not([hidden])')
+        pg.fill('#sheet input[type=time]', '16:30'); pg.dispatch_event('#sheet input[type=time]', 'input')
+        pg.click('#sheet .seg-opt:nth-child(3)')
+        pg.click('#sheet button:has-text("Add nap")'); pg.wait_for_selector('#sheet', state='hidden')
+        whats = [sp(x) for x in pg.locator('.log-what').all_inner_texts()]
+        check(len(whats) == 3 and whats[0] == 'Woke up', f'list has 3 rows: {whats}')
+        titles = pg.locator('#page-today .adv strong').all_text_contents()
+        check(titles[0] == 'Tonight may take longer to fall asleep', f'summary: {titles[0] if titles else None}')
+        check('00:45' in pg.text_content('.today-sum'), 'summary points to the next cycle start')
+        check(any('slept in' in x for x in titles) and any(x.startswith('Nap at 16:30') for x in titles), 'notes for wake-up and nap')
+        pg.screenshot(path=f'{OUT}/{scheme}-today.png', full_page=True)
+        # Remove the coffee, then undo.
+        coffee_row = pg.locator('.log-row', has_text='coffee')
+        coffee_row.locator('.log-del').click()
+        check(pg.locator('.log-row').count() == 2 and pg.locator('#toast-btn').is_visible(), 'removed, with Undo')
+        pg.click('#toast-btn')
+        check(pg.locator('.log-row').count() == 3, 'Undo brings it back')
+        # Tonight shows the hint, which leads to Today.
+        pg.click('#tab-tonight'); pg.wait_for_timeout(200)
+        check(pg.locator('#today-hint').is_visible(), 'Tonight shows a hint when the list has a warning')
+        if scheme == 'dark': pg.screenshot(path=f'{OUT}/dark-tonight-hint.png', full_page=True)
+        pg.click('#today-hint'); pg.wait_for_timeout(100)
+        check(pg.locator('#page-today').is_visible(), 'hint opens Today')
+        ctx.close()
+
+    # The Naps page can add a nap to today's list.
+    ctx, pg = page_for(b)
+    pg.goto(BASE + '?now=2026-12-10T13:32'); pg.wait_for_selector('#dial svg')
+    pg.click('#tab-naps'); pg.wait_for_selector('#page-naps:not([hidden]) .nap-timer')
+    pg.click('#page-naps button:has-text("Add this nap")')
+    log = pg.evaluate('window.NINETY.log()')
+    check(len(log['items']) == 1 and log['items'][0]['type'] == 'nap' and log['items'][0]['min'] == 20, 'nap added from the Naps page')
+    pg.click('#tab-today'); pg.wait_for_selector('#page-today:not([hidden]) .log')
+    check(pg.locator('.log-row').count() == 1, 'it shows on Today')
+    ctx.close()
+
+    # Tab bar at 320 px.
+    ctx, pg = page_for(b, width=320, scheme='dark')
+    pg.goto(BASE + '?now=2026-12-10T13:32'); pg.wait_for_selector('#dial svg')
+    pg.click('#tab-naps'); pg.wait_for_selector('#page-naps:not([hidden]) .nap-timer')
+    check(pg.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'Naps page fits at 320')
+    pg.screenshot(path=f'{OUT}/dark-naps-320.png')
     ctx.close()
 
     # Install button: shown in a tab, hidden in home-screen mode.

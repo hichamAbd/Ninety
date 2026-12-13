@@ -274,3 +274,96 @@ export function left(now, at) {
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 export const dayName = (d) => DAYS[d.getDay()];
+
+// ---------- today's list: naps, coffees and when you woke up ----------
+// Kept for one day only. A day runs from 04:00 to 03:59 the next morning, so a late
+// evening and the small hours count with the day before, and an early riser starts fresh.
+// Stored as { day: ms, woke: 'HH:MM' | null, items: [{ id, type: 'coffee', at: ms, size }, { id, type: 'nap', at: ms, min }] }.
+
+export const DAY_STARTS_AT = 4; // hour
+export const COFFEE_SIZES = ['small', 'regular', 'strong'];
+
+/** Midnight of the day `t` belongs to (days start at 04:00). */
+export function dayKey(t) {
+  const d = new Date(t.getTime() - DAY_STARTS_AT * 3600e3);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+
+/** A clean list for the day of `now`: anything from another day, or malformed, is dropped. */
+export function cleanLog(raw, now) {
+  const day = dayKey(now);
+  const out = { day, woke: null, items: [] };
+  if (!raw || raw.day !== day) return out;
+  if (toMinutes(raw.woke) != null) out.woke = raw.woke.trim().padStart(5, '0');
+  for (const it of Array.isArray(raw.items) ? raw.items : []) {
+    if (!it || !Number.isFinite(it.at) || dayKey(new Date(it.at)) !== day) continue;
+    if (it.type === 'coffee' && COFFEE_SIZES.includes(it.size)) out.items.push({ id: String(it.id || it.at), type: 'coffee', at: it.at, size: it.size });
+    if (it.type === 'nap' && Number.isFinite(it.min) && it.min >= 5 && it.min <= 180) out.items.push({ id: String(it.id || it.at), type: 'nap', at: it.at, min: Math.round(it.min) });
+  }
+  out.items.sort((a, b) => a.at - b.at);
+  return out;
+}
+
+/** A time picked on today's list ("HH:MM") as a moment on that day (04:00 to 03:59). */
+export function onDay(hhmm, day) {
+  const m = toMinutes(hhmm);
+  const base = new Date(day);
+  let d = new Date(base.getFullYear(), base.getMonth(), base.getDate(), Math.floor(m / 60), m % 60);
+  if (m < DAY_STARTS_AT * 60) d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 1, Math.floor(m / 60), m % 60);
+  return d;
+}
+
+/**
+ * How a coffee affects tonight, by size and hours before bed.
+ * Small (up to about 100 mg): fine from 4 h before bed. Regular (about 100 mg): best 8.8 h
+ * before, a worry within 4 h. Strong (200 mg or more): a worry within 8.8 h, still possible to 12 h.
+ * Returns 'good', 'info' or 'warn'.
+ */
+export function coffeeTone(size, hoursBeforeBed) {
+  const hb = hoursBeforeBed;
+  if (size === 'small') return hb < 4 ? 'warn' : 'good';
+  if (size === 'regular') return hb < 4 ? 'warn' : hb < 8.8 ? 'info' : 'good';
+  return hb < 8.8 ? 'warn' : hb < 12 ? 'info' : 'good';
+}
+
+const RANK = { good: 0, info: 1, warn: 2 };
+
+/**
+ * Notes for tonight from today's list. Advice only: the bedtime itself doesn't move.
+ * Each note: { kind: 'woke' | 'coffee' | 'nap', tone, ... }.
+ * `summary`: 'empty', 'clear' (nothing in the way) or 'harder' (something may delay sleep),
+ * with `nextStart`, the next cycle start after bedtime (same wake-up, one cycle fewer, 3 or more).
+ */
+export function todayNotes(now, s, o, log) {
+  const p = planTonight(now, s, o);
+  const notes = [];
+  if (log.woke) {
+    const usual = wakeOn(new Date(log.day + 12 * 3600e3), s); // that morning's usual wake-up
+    const woke = onDay(log.woke, log.day);
+    const diff = Math.round((woke - usual) / MIN);
+    const tone = diff >= 60 ? 'warn' : 'good';
+    notes.push({ kind: 'woke', tone, diff, woke, usual, early: diff <= -60 });
+  }
+  const coffees = log.items.filter((i) => i.type === 'coffee');
+  if (coffees.length) {
+    const rated = coffees.map((c) => {
+      const hb = (p.bed - c.at) / 3600e3;
+      return { c, hb, tone: coffeeTone(c.size, hb) };
+    });
+    rated.sort((a, b) => RANK[b.tone] - RANK[a.tone] || b.c.at - a.c.at);
+    const w = rated[0];
+    notes.push({ kind: 'coffee', tone: w.tone, at: new Date(w.c.at), size: w.c.size, hoursBeforeBed: w.hb, count: coffees.length });
+  }
+  for (const n of log.items.filter((i) => i.type === 'nap')) {
+    const np = napPlan(new Date(n.at), n.min, s, p);
+    const tone = np.timing === 'late' || np.timing === 'night' || np.length === 'long' ? 'warn' : n.min >= 35 ? 'info' : 'good';
+    notes.push({ kind: 'nap', tone, at: np.start, min: n.min, timing: np.timing, length: np.length, wake: np.wake });
+  }
+  const empty = !log.woke && !log.items.length;
+  const harder = notes.some((n) => n.tone === 'warn');
+  let nextStart = null;
+  if (p.mode !== 'bed' && p.cycles - 1 >= 3) nextStart = planTonight(now, s, o, p.cycles - 1).bed;
+  let earlierStart = null;
+  if (p.mode !== 'bed' && fittingCycles(s).includes(p.cycles + 1)) earlierStart = planTonight(now, s, o, p.cycles + 1).bed;
+  return { plan: p, notes, summary: empty ? 'empty' : harder ? 'harder' : 'clear', nextStart, earlierStart };
+}

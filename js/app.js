@@ -1,15 +1,16 @@
 // Ninety: screens, sheets, settings, first launch, install and update buttons.
 import {
   DEFAULTS, LIMITS, clean, planFor, planTonight, resolveTonight, options, defaultBedTime, moment, steps, wakeGap,
-  napStart, napDefaultTime, napPlan, NAP_FALL_ASLEEP,
+  napStart, napDefaultTime, napPlan, NAP_FALL_ASLEEP, dayKey, cleanLog, onDay, todayNotes,
   hm, dur, left, dayName, toMinutes,
 } from './plan.js';
 import { dialSVG } from './dial.js';
-import { GUIDE, NAP_ADVICE } from './guide.js';
+import { GUIDE, NAP_ADVICE, TODAY_ADVICE, COFFEE_SIZE } from './guide.js';
 
-const APP_VERSION = 3; // also in version.json and the cache name in sw.js: bump all three together
+const APP_VERSION = 4; // also in version.json and the cache name in sw.js: bump all three together
 const KEY = 'ninety.settings'; // every key starts with "ninety": all his apps share one web address
 const TONIGHT_KEY = 'ninety.tonight'; // a wake-up or bedtime picked at the top, for tonight only
+const LOG_KEY = 'ninety.today'; // today's naps, coffees and wake-up time; starts empty each day
 
 const $ = (id) => document.getElementById(id);
 const root = document.documentElement;
@@ -60,6 +61,16 @@ function setTonight(o) {
 function tonight(t) {
   if (O && !resolveTonight(t, S, O)) setTonight(null);
   return O;
+}
+
+// Today's list, for the day of `t` (04:00 to 03:59); anything older is dropped.
+function getLog(t = now()) {
+  let raw = null;
+  try { raw = JSON.parse(localStorage.getItem(LOG_KEY) || 'null'); } catch { /* broken: start empty */ }
+  return cleanLog(raw, t);
+}
+function saveLog(log) {
+  try { localStorage.setItem(LOG_KEY, JSON.stringify(log)); } catch { /* storage full or blocked */ }
 }
 
 // ---------- time (a ?now=2026-12-11T21:30 address is for testing) ----------
@@ -124,6 +135,15 @@ function render({ animate = false, force = false } = {}) {
 
   renderNow(t);
 
+  // A nudge toward Today when something on today's list may get in the way of tonight.
+  const tn = todayNotes(t, S, o, getLog(t));
+  const hint = $('today-hint');
+  hint.hidden = tn.summary !== 'harder';
+  if (tn.summary === 'harder') {
+    hint.textContent = '';
+    hint.append(h('span', { text: 'Today’s list: tonight may take longer to fall asleep' }), icon('chevron', 'i chev'));
+  }
+
   // Tonight's steps.
   const ol = $('steps'); ol.textContent = '';
   for (const st of steps(t, p)) {
@@ -180,7 +200,6 @@ function renderGuide() {
     row('why', 'Why whole cycles', () => openWhy('bed')),
     row('alarm', 'Why a fixed wake-up time', () => openWhy('wake')),
     row('zz', 'Can’t sleep?', () => openWhy('cantSleep')),
-    row('sun', 'Naps', openNaps),
     row('bed', 'Put these times on your iPhone', openAlarm),
     row('install', 'Add Ninety to your Home Screen', onInstall, { accent: true, id: 'btn-install' }));
   updateInstall();
@@ -224,74 +243,205 @@ function timeRow(label, sub, time, good = false) {
   return h('div', { class: `time-row${good ? ' good' : ''}` }, h('span', { class: 'tr-label', text: label }), h('span', { class: 'tr-sub', text: sub }), h('span', { class: 'tr-time', text: time }));
 }
 
-// ---------- naps ----------
-let napTime = null; // "Lie down at", kept while the page is open
-function openNaps() {
-  const t = now();
-  napTime = napDefaultTime(t);
-  const show = h('span', { class: 'pick-show', text: napTime, 'aria-hidden': 'true' });
-  const input = h('input', { type: 'time', value: napTime, 'aria-label': 'Lie down at', required: true });
-  input.addEventListener('input', () => { if (toMinutes(input.value) != null) { napTime = input.value; show.textContent = napTime; updateNap(); } });
-  input.addEventListener('change', () => { if (toMinutes(input.value) == null) input.value = napTime; });
+// ---------- shared pieces: a time field with Now, and the nap length choice ----------
+/** A big time drawn in the app's type, the phone's picker on top, and a Now button. */
+function timeField(label, value, onPick, { small = true } = {}) {
+  let v = value;
+  const show = h('span', { class: 'pick-show', text: v, 'aria-hidden': 'true' });
+  const input = h('input', { type: 'time', value: v, 'aria-label': label, required: true });
+  const set = (x, fromNow = false) => { v = x; input.value = x; show.textContent = x; onPick(x, fromNow); };
+  input.addEventListener('input', () => { if (toMinutes(input.value) != null) set(input.value); });
+  input.addEventListener('change', () => { if (toMinutes(input.value) == null) input.value = v; });
   input.addEventListener('click', () => { try { input.showPicker(); } catch { /* native tap behaviour */ } });
+  const nowBtn = h('button', { class: 'now-btn', type: 'button', 'aria-label': `${label}: now`, text: 'Now', onclick: () => set(hm(now()), true) });
+  const el = h('div', { class: 'form-pick' },
+    h('label', { class: `pick${small ? ' pick-small' : ''}` }, h('span', { class: 'nap-pick-label', text: label }), show, input),
+    nowBtn);
+  return { el, get: () => v, set };
+}
 
-  const lengths = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Nap length' });
-  const other = h('div', { class: 'set-row nap-other', hidden: true },
+/** 10 min / 20 min / 1 cycle / Other, with a stepper for Other. Uses and remembers S.napMin. */
+function napLengths(onChange) {
+  let otherOpen = ![10, 20, S.cycleMin].includes(S.napMin);
+  const seg = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Nap length' });
+  const other = h('div', { class: 'set-row nap-other' },
     h('span', { class: 'set-label' }, 'Your length', h('small', { text: 'Asleep, in minutes' })),
-    stepper('napMin', (v) => `${v} min`, () => updateNap()));
+    stepper('napMin', (x) => `${x} min`, () => { draw(); onChange(); }));
   const otherWrap = h('div', { class: 'rows nap-other-wrap' }, other);
-  const result = h('div', { class: 'nap-result card' });
-  const advice = h('ul', { class: 'advice' });
-  let otherOpen = false;
-
   function choose(kind) {
     otherOpen = kind === 'other';
-    if (kind === 'other') { if ([10, 20, S.cycleMin].includes(S.napMin)) S.napMin = 30; }
-    else S.napMin = kind;
+    if (kind === 'other') { if ([10, 20, S.cycleMin].includes(S.napMin)) S.napMin = 30; } else S.napMin = kind;
     S = clean(S); save();
     const out = other.querySelector('output'); if (out) out.textContent = `${S.napMin} min`;
-    updateNap();
+    draw(); onChange();
   }
+  function draw() {
+    const preset = otherOpen ? 'other' : S.napMin === 10 ? 10 : S.napMin === 20 ? 20 : S.napMin === S.cycleMin ? 'cycle' : 'other';
+    seg.textContent = '';
+    for (const [kind, label, sub] of [[10, '10 min', ''], [20, '20 min', ''], ['cycle', '1 cycle', `${S.cycleMin} min`], ['other', 'Other', preset === 'other' ? `${S.napMin} min` : '']]) {
+      seg.append(h('button', {
+        class: 'seg-opt', type: 'button', role: 'radio', 'aria-checked': String(preset === kind),
+        onclick: () => choose(kind === 'cycle' ? S.cycleMin : kind),
+      }, h('span', { class: 'seg-label', text: label }), sub ? h('span', { class: 'seg-sub', text: sub }) : null));
+    }
+    otherWrap.hidden = preset !== 'other';
+  }
+  draw();
+  return [seg, otherWrap];
+}
 
-  function updateNap() {
+function adviceItem([tone, title, text]) {
+  return h('li', { class: `adv adv-${tone}` },
+    h('span', { class: 'adv-dot', 'aria-hidden': 'true' }),
+    h('span', { class: 'adv-body' }, h('strong', { text: title }), h('span', { text })));
+}
+
+// ---------- Naps page ----------
+function renderNaps() {
+  const page = $('page-naps'); page.textContent = '';
+  let napTime = napDefaultTime(now());
+  const field = timeField('Lie down at', napTime, (x) => { napTime = x; update(); });
+  const result = h('div', { class: 'nap-result card' });
+  const advice = h('ul', { class: 'advice' });
+  const addBtn = h('button', { class: 'btn btn-wide nap-actions', type: 'button', text: 'Add this nap to today’s list' });
+  addBtn.addEventListener('click', () => {
+    const t = now(); const start = napStart(napTime, t);
+    const log = getLog(t);
+    if (dayKey(start) !== log.day) { toast('That nap is on another day, so it can’t go on today’s list.'); return; }
+    const item = { id: String(Date.now()), type: 'nap', at: start.getTime(), min: S.napMin };
+    log.items.push(item); saveLog(cleanLog(log, t)); render({ force: true });
+    toast('Added to Today', () => { const l = getLog(); l.items = l.items.filter((i) => i.id !== item.id); saveLog(l); render({ force: true }); });
+  });
+  function update() {
     const at = now();
     const start = napStart(napTime, at);
     const night = planTonight(start, S, tonight(at));
     const n = napPlan(start, S.napMin, S, night);
-    const preset = otherOpen ? 'other' : S.napMin === 10 ? 10 : S.napMin === 20 ? 20 : S.napMin === S.cycleMin ? 'cycle' : 'other';
-    lengths.textContent = '';
-    for (const [kind, label, sub] of [[10, '10 min', ''], [20, '20 min', ''], ['cycle', '1 cycle', `${S.cycleMin} min`], ['other', 'Other', otherOpen || preset === 'other' ? `${S.napMin} min` : '']]) {
-      const on = preset === kind;
-      lengths.append(h('button', {
-        class: 'seg-opt', type: 'button', role: 'radio', 'aria-checked': String(on),
-        onclick: () => choose(kind === 'cycle' ? S.cycleMin : kind),
-      }, h('span', { class: 'seg-label', text: label }), sub ? h('span', { class: 'seg-sub', text: sub }) : null));
-    }
-    other.hidden = preset !== 'other'; otherWrap.hidden = other.hidden;
     result.textContent = '';
     result.append(
       h('p', { class: 'nap-kicker', text: 'Set a timer for' }),
       h('p', { class: 'nap-timer', text: dur(n.timerMin) }),
       h('p', { class: 'nap-sub', text: `Wake up at ${hm(n.wake)}. It includes ${NAP_FALL_ASLEEP} minutes to fall asleep.` }));
     advice.textContent = '';
-    for (const [tone, title, text] of [NAP_ADVICE.timing(n, night), NAP_ADVICE.length(n, S), NAP_ADVICE.coffee(n, night), NAP_ADVICE.whether()]) {
-      advice.append(h('li', { class: `adv adv-${tone}` },
-        h('span', { class: 'adv-dot', 'aria-hidden': 'true' }),
-        h('span', { class: 'adv-body' }, h('strong', { text: title }), h('span', { text: text }))));
-    }
+    for (const item of [NAP_ADVICE.timing(n, night), NAP_ADVICE.length(n, S), NAP_ADVICE.coffee(n, night), NAP_ADVICE.whether()]) advice.append(adviceItem(item));
+  }
+  page.append(
+    h('h1', { class: 'page-title', text: 'Naps' }),
+    h('p', { class: 'page-sub', text: 'When to nap, how long, and the timer to set.' }),
+    h('div', { class: 'nap-top' }, field.el),
+    h('h3', { class: 'page-h3', text: 'How long' }),
+    ...napLengths(update),
+    result,
+    addBtn,
+    h('h3', { class: 'page-h3', text: 'Advice' }),
+    advice,
+    ...sources(GUIDE.naps.sources));
+  update();
+}
+
+// ---------- Today page ----------
+function renderToday() {
+  const page = $('page-today'); page.textContent = '';
+  const t = now(); const o = tonight(t);
+  const log = getLog(t);
+  const tn = todayNotes(t, S, o, log);
+  const wake = tn.plan.wake;
+  page.append(
+    h('h1', { class: 'page-title', text: 'Today' }),
+    h('p', { class: 'page-sub', text: 'Your naps, coffees and wake-up time, and what they mean for tonight. The list starts empty again each morning.' }));
+
+  const sum = TODAY_ADVICE.summary(tn, wake);
+  if (sum) page.append(h('div', { class: 'card today-sum' }, h('ul', { class: 'advice' }, adviceItem(sum))));
+  if (tn.notes.length) {
+    const ul = h('ul', { class: 'advice today-notes' });
+    for (const n of tn.notes) ul.append(adviceItem(TODAY_ADVICE[n.kind](n, tn)));
+    page.append(h('h3', { class: 'page-h3', text: 'For tonight' }), ul);
   }
 
-  openSheet('Naps',
-    h('div', { class: 'nap-top' },
-      h('label', { class: 'pick pick-small' }, h('span', { class: 'nap-pick-label', text: 'Lie down at' }), show, input)),
-    h('h3', { text: 'How long' }),
-    lengths,
-    otherWrap,
-    result,
-    h('h3', { text: 'Advice' }),
-    advice,
-    sources(GUIDE.naps.sources));
-  updateNap();
+  // The list itself.
+  const rows = [];
+  if (log.woke) rows.push({ icon: 'sun', what: 'Woke up', sub: '', time: log.woke, del: () => { const l = getLog(); const was = l.woke; l.woke = null; saveLog(l); refresh(); toast('Removed', () => { const k = getLog(); k.woke = was; saveLog(k); refresh(); }); } });
+  for (const it of log.items) {
+    const what = it.type === 'coffee' ? `${COFFEE_SIZE[it.size].label} coffee` : `Nap, ${dur(it.min)}`;
+    const sub = '';
+    rows.push({ icon: it.type === 'coffee' ? 'cup' : 'zz', what, sub, time: hm(new Date(it.at)), del: () => {
+      const l = getLog(); l.items = l.items.filter((i) => i.id !== it.id); saveLog(l); refresh();
+      toast('Removed', () => { const k = getLog(); k.items.push(it); saveLog(cleanLog(k, now())); refresh(); });
+    } });
+  }
+  const list = h('ul', { class: 'log rows' });
+  if (!rows.length) list.append(h('li', { class: 'log-empty', text: 'Add your coffees and naps as the day goes, and when you woke up. Ninety tells you how they may affect tonight.' }));
+  for (const r of rows) {
+    list.append(h('li', { class: 'log-row' }, icon(r.icon),
+      h('span', { class: 'log-what' }, r.what, r.sub ? h('small', { text: r.sub }) : null),
+      h('span', { class: 'log-time', text: r.time }),
+      h('button', { class: 'log-del', type: 'button', 'aria-label': `Remove ${r.what} at ${r.time}`, onclick: r.del }, icon('trash'))));
+  }
+  page.append(h('h3', { class: 'page-h3', text: 'Your list' }), list,
+    h('div', { class: 'adds' },
+      h('button', { class: 'add-btn', type: 'button', text: '+ Coffee', onclick: openAddCoffee }),
+      h('button', { class: 'add-btn', type: 'button', text: '+ Nap', onclick: openAddNap }),
+      h('button', { class: 'add-btn', type: 'button', text: log.woke ? 'Woke up' : '+ Woke up', onclick: openWoke })),
+    ...sources(TODAY_ADVICE.sources));
+}
+function refresh() { render({ force: true }); if (activeTab === 'today') renderToday(); }
+
+function addItem(item, label) {
+  const log = getLog();
+  if (dayKey(new Date(item.at)) !== log.day) { toast('That time is on another day.'); return false; }
+  log.items.push(item); saveLog(cleanLog(log, now())); closeSheet(); refresh();
+  toast(`${label} added`, () => { const l = getLog(); l.items = l.items.filter((i) => i.id !== item.id); saveLog(l); refresh(); });
+  return true;
+}
+function openAddCoffee() {
+  const log = getLog();
+  const field = timeField('Time', hm(now()), () => {});
+  let size = 'regular';
+  const seg = h('div', { class: 'seg seg-3', role: 'radiogroup', 'aria-label': 'Size' });
+  const hint = h('p', { class: 'seg-hint' });
+  const draw = () => {
+    seg.textContent = '';
+    for (const k of ['small', 'regular', 'strong']) {
+      seg.append(h('button', { class: 'seg-opt', type: 'button', role: 'radio', 'aria-checked': String(size === k), onclick: () => { size = k; draw(); } },
+        h('span', { class: 'seg-label', text: COFFEE_SIZE[k].label })));
+    }
+    hint.textContent = COFFEE_SIZE[size].hint;
+  };
+  draw();
+  openSheet('Add a coffee', field.el, h('h3', { text: 'Size' }), seg, hint,
+    h('button', { class: 'btn btn-primary btn-wide', type: 'button', text: 'Add coffee',
+      onclick: () => addItem({ id: String(Date.now()), type: 'coffee', at: onDay(field.get(), log.day).getTime(), size }, 'Coffee') }));
+}
+function openAddNap() {
+  const log = getLog();
+  const field = timeField('Started at', hm(now()), () => {});
+  openSheet('Add a nap', field.el, h('h3', { text: 'How long you slept' }), ...napLengths(() => {}),
+    h('button', { class: 'btn btn-primary btn-wide', type: 'button', text: 'Add nap',
+      onclick: () => addItem({ id: String(Date.now()), type: 'nap', at: onDay(field.get(), log.day).getTime(), min: S.napMin }, 'Nap') }));
+}
+function openWoke() {
+  const log = getLog();
+  const usual = hm(planFor(new Date(log.day + 3 * 3600e3), S).wake); // that morning's usual wake-up
+  const field = timeField('Woke up at', log.woke || usual, () => {});
+  openSheet('When you woke up', h('p', { text: `Your usual wake-up that morning: ${usual}.` }), field.el,
+    h('button', { class: 'btn btn-primary btn-wide', type: 'button', text: 'Save', onclick: () => {
+      const l = getLog(); const was = l.woke; l.woke = field.get(); saveLog(l); closeSheet(); refresh();
+      toast('Saved', () => { const k = getLog(); k.woke = was; saveLog(k); refresh(); });
+    } }));
+}
+
+// ---------- tabs ----------
+let activeTab = 'tonight';
+function showTab(id) {
+  activeTab = id;
+  for (const k of ['tonight', 'naps', 'today']) {
+    $(`page-${k}`).hidden = k !== id;
+    $(`tab-${k}`).setAttribute('aria-selected', String(k === id));
+  }
+  if (id === 'naps') renderNaps();
+  if (id === 'today') renderToday();
+  if (id === 'tonight') render({ force: true });
+  window.scrollTo(0, 0);
 }
 
 function openAlarm() {
@@ -458,11 +608,13 @@ function installSteps() {
 }
 
 // ---------- toast ----------
-let toastTimer = 0;
-function toast(text) {
-  const t = $('toast'); t.textContent = text; t.hidden = false;
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
+let toastTimer = 0; let toastUndo = null;
+function toast(text, undo = null) {
+  const t = $('toast'); $('toast-text').textContent = text; t.hidden = false;
+  toastUndo = undo; $('toast-btn').hidden = !undo;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; toastUndo = null; }, undo ? 5000 : 2600);
 }
+$('toast-btn').addEventListener('click', () => { const u = toastUndo; toastUndo = null; $('toast').hidden = true; if (u) u(); });
 
 // ---------- first launch ----------
 function showWelcome() {
@@ -491,6 +643,13 @@ $('mode-bed').addEventListener('click', () => {
   render({ animate: true, force: true });
 });
 $('btn-usual').addEventListener('click', () => { setTonight(null); render({ animate: true, force: true }); });
+$('btn-now').addEventListener('click', () => { // going to bed now
+  const t = now();
+  setTonight({ mode: 'bed', time: hm(t), setAt: t.getTime() });
+  render({ animate: true, force: true });
+});
+for (const k of ['tonight', 'naps', 'today']) $(`tab-${k}`).addEventListener('click', () => showTab(k));
+$('today-hint').addEventListener('click', () => showTab('today'));
 $('pick').addEventListener('change', () => {
   const v = $('pick').value; const t = now();
   if (toMinutes(v) == null) { render({ force: true }); return; }
@@ -509,7 +668,8 @@ renderGuide();
 if (!setupDone) showWelcome();
 render({ animate: setupDone, force: true });
 // Keep the times live: check every 15 s, redraw when the minute changes.
+setInterval(() => { if (!document.hidden) { render(); if (activeTab === 'today') renderToday(); } }, 60000);
 setInterval(() => { if (!document.hidden) render(); }, 15000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) render({ force: true }); });
 
-window.NINETY = { version: APP_VERSION, settings: () => ({ ...S }), tonight: () => O, render }; // for tests
+window.NINETY = { version: APP_VERSION, settings: () => ({ ...S }), tonight: () => O, log: () => getLog(), render, showTab }; // for tests

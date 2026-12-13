@@ -145,3 +145,49 @@ export const NAP_ADVICE = {
       : ['tip', 'Try a coffee nap', 'Drink a coffee just before you lie down. Caffeine takes a while to be absorbed, so it starts working around when you wake. In a driving-simulator study, coffee plus a short nap cut sleepy-driving incidents far more than coffee alone.']),
   whether: () => ['info', 'Should you nap at all?', 'If you sleep badly at night, skip naps: sleep doctors cut back daytime naps in insomnia treatment so you’re sleepier at bedtime. If you sleep well and a nap helps, keep it at the same time each day.'],
 };
+
+// ---------- the Today page: what today's list means for tonight ----------
+// Advice only: the bedtime doesn't move. Each note: [tone, title, text].
+export const COFFEE_SIZE = {
+  small: { label: 'Small', hint: 'Espresso, tea or cola' },
+  regular: { label: 'Regular', hint: 'A cup of coffee, a can of energy drink' },
+  strong: { label: 'Strong', hint: 'A large or double coffee' },
+};
+
+export const TODAY_ADVICE = {
+  summary: (t, wake) => ({
+    empty: null,
+    clear: ['good', `Nothing today should get in the way of ${hm(t.plan.bed)}`, `Lights out at ${hm(t.plan.bed)}, up at ${hm(wake)}.`],
+    harder: ['warn', 'Tonight may take longer to fall asleep',
+      t.nextStart
+        ? `Go to bed at ${hm(t.plan.bed)} if you feel sleepy. If you don’t, wait for the next cycle start at ${hm(t.nextStart)} rather than lying awake, and keep ${hm(wake)} tomorrow.`
+        : `Go to bed when you feel sleepy rather than lying awake, and keep your wake-up time (${hm(wake)}).`],
+  }[t.summary]),
+  woke: (n, t) => (n.tone === 'warn'
+    ? ['warn', `You slept in by ${dur(n.diff)}`, `You’ve been awake for less time than usual, so you may not feel sleepy by ${hm(t.plan.bed)}. Keep tomorrow’s wake-up time anyway: sleeping in again makes the next night harder.`]
+    : n.early
+      ? ['info', `Up ${dur(-n.diff)} early`, `You may feel sleepy before ${hm(t.plan.bed)}.${t.earlierStart ? ` If you do, ${hm(t.earlierStart)} is the cycle start before it.` : ''} Keep tomorrow’s wake-up time either way.`]
+      : ['good', `Up on time (${hm(n.woke)})`, 'A regular wake-up is the best thing you can do for tonight.']),
+  coffee: (n) => {
+    const size = COFFEE_SIZE[n.size].label.toLowerCase();
+    const when = `${hm(n.at)}, ${dur(Math.round(n.hoursBeforeBed * 60))} before bed`;
+    const which = n.count > 1 ? `Your latest ${size} coffee` : `A ${size} coffee`;
+    if (n.tone === 'good') return ['good', `Coffee at ${hm(n.at)}`, `${which} at ${when}: early enough.`];
+    if (n.tone === 'info') {
+      return n.size === 'strong'
+        ? ['info', `Strong coffee at ${hm(n.at)}`, `${which} at ${when}. A strong dose can still disturb sleep up to about 12 hours later.`]
+        : ['info', `Coffee at ${hm(n.at)}`, `${which} at ${when}. Studies suggest about 9 hours for a regular cup, so it may cut a little sleep.`];
+    }
+    return ['warn', `Coffee at ${hm(n.at)}`, `${which} at ${when}. That’s late enough to make falling asleep harder and cut your sleep.`];
+  },
+  nap: (n, t) => {
+    const what = `Nap at ${hm(n.at)}, ${dur(n.min)}`;
+    if (n.timing === 'night') return ['warn', what, 'That was during your night, so it counts as sleep, not a nap.'];
+    if (n.timing === 'late') return ['warn', what, `It ended less than 8 hours before ${hm(t.plan.bed)}, so you may feel less sleepy at bedtime.`];
+    if (n.length === 'long') return ['warn', what, 'A long nap uses up some of the sleepiness you need at bedtime.'];
+    if (n.tone === 'info') return ['info', what, 'A longer nap takes the edge off your sleepiness tonight, but it was early enough.'];
+    return ['good', what, 'Short and early: it shouldn’t get in the way of tonight.'];
+  },
+  sources: [SRC.coffee, SRC.coffeeDose, SRC.napEight, SRC.napWhen, SRC.stimulus],
+};
+
