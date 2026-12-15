@@ -7,7 +7,7 @@ import {
 import { dialSVG } from './dial.js';
 import { GUIDE, NAP_ADVICE, TODAY_ADVICE, COFFEE_SIZE } from './guide.js';
 
-const APP_VERSION = 5; // also in version.json and the cache name in sw.js: bump all three together
+const APP_VERSION = 6; // also in version.json and the cache name in sw.js: bump all three together
 const KEY = 'ninety.settings'; // every key starts with "ninety": all his apps share one web address
 const TONIGHT_KEY = 'ninety.tonight'; // a wake-up or bedtime picked at the top, for tonight only
 const LOG_KEY = 'ninety.today'; // today's naps, coffees and wake-up time; starts empty each day
@@ -138,10 +138,11 @@ function render({ animate = false, force = false } = {}) {
   // A nudge toward Today when something on today's list may get in the way of tonight.
   const tn = todayNotes(t, S, o, getLog(t));
   const hint = $('today-hint');
-  hint.hidden = tn.summary !== 'harder';
-  if (tn.summary === 'harder') {
+  const hintText = { harder: 'Today’s list: tonight may take longer to fall asleep', restless: 'Today’s list: a late meal may make your night more broken' }[tn.summary];
+  hint.hidden = !hintText;
+  if (hintText) {
     hint.textContent = '';
-    hint.append(h('span', { text: 'Today’s list: tonight may take longer to fall asleep' }), icon('chevron', 'i chev'));
+    hint.append(h('span', { text: hintText }), icon('chevron', 'i chev'));
   }
 
   // Tonight's steps.
@@ -359,7 +360,7 @@ function renderToday() {
   const wake = tn.plan.wake;
   page.append(
     h('h1', { class: 'page-title', text: 'Today' }),
-    h('p', { class: 'page-sub', text: 'Your naps, coffees and wake-up time, and what they mean for tonight. The list starts empty again each morning.' }));
+    h('p', { class: 'page-sub', text: 'Your coffees, meals, naps and wake-up time, and what they mean for tonight. The list starts empty again each morning.' }));
 
   // Target wake-up: the same setting as "Wake up at" on Tonight (tonight only).
   const usualWake = planFor(t, S).wake;
@@ -393,15 +394,15 @@ function renderToday() {
   const rows = [];
   if (log.woke) rows.push({ icon: 'sun', what: 'Woke up', sub: '', time: log.woke, del: () => { const l = getLog(); const was = l.woke; l.woke = null; saveLog(l); refresh(); toast('Removed', () => { const k = getLog(); k.woke = was; saveLog(k); refresh(); }); } });
   for (const it of log.items) {
-    const what = it.type === 'coffee' ? `${COFFEE_SIZE[it.size].label} coffee` : `Nap, ${dur(it.min)}`;
+    const what = it.type === 'coffee' ? `${COFFEE_SIZE[it.size].label} coffee` : it.type === 'meal' ? 'Big meal' : `Nap, ${dur(it.min)}`;
     const sub = '';
-    rows.push({ icon: it.type === 'coffee' ? 'cup' : 'zz', what, sub, time: hm(new Date(it.at)), del: () => {
+    rows.push({ icon: it.type === 'coffee' ? 'cup' : it.type === 'meal' ? 'plate' : 'zz', what, sub, time: hm(new Date(it.at)), del: () => {
       const l = getLog(); l.items = l.items.filter((i) => i.id !== it.id); saveLog(l); refresh();
       toast('Removed', () => { const k = getLog(); k.items.push(it); saveLog(cleanLog(k, now())); refresh(); });
     } });
   }
   const list = h('ul', { class: 'log rows' });
-  if (!rows.length) list.append(h('li', { class: 'log-empty', text: 'Add your coffees and naps as the day goes, and when you woke up. Ninety tells you how they may affect tonight.' }));
+  if (!rows.length) list.append(h('li', { class: 'log-empty', text: 'Add your coffees, big meals and naps as the day goes, and when you woke up. Ninety tells you how they may affect tonight.' }));
   for (const r of rows) {
     list.append(h('li', { class: 'log-row' }, icon(r.icon),
       h('span', { class: 'log-what' }, r.what, r.sub ? h('small', { text: r.sub }) : null),
@@ -411,6 +412,7 @@ function renderToday() {
   page.append(h('h3', { class: 'page-h3', text: 'Your list' }), list,
     h('div', { class: 'adds' },
       h('button', { class: 'add-btn', type: 'button', text: '+ Coffee', onclick: openAddCoffee }),
+      h('button', { class: 'add-btn', type: 'button', text: '+ Meal', onclick: openAddMeal }),
       h('button', { class: 'add-btn', type: 'button', text: '+ Nap', onclick: openAddNap }),
       h('button', { class: 'add-btn', type: 'button', text: log.woke ? 'Woke up' : '+ Woke up', onclick: openWoke })),
     ...sources(TODAY_ADVICE.sources));
@@ -442,6 +444,13 @@ function openAddCoffee() {
   openSheet('Add a coffee', field.el, h('h3', { text: 'Size' }), seg, hint,
     h('button', { class: 'btn btn-primary btn-wide', type: 'button', text: 'Add coffee',
       onclick: () => addItem({ id: String(Date.now()), type: 'coffee', at: onDay(field.get(), log.day).getTime(), size }, 'Coffee') }));
+}
+function openAddMeal() {
+  const log = getLog();
+  const field = timeField('Time', hm(now()), () => {});
+  openSheet('Add a big meal', h('p', { text: 'A main meal, not a snack.' }), field.el,
+    h('button', { class: 'btn btn-primary btn-wide', type: 'button', text: 'Add meal',
+      onclick: () => addItem({ id: String(Date.now()), type: 'meal', at: onDay(field.get(), log.day).getTime() }, 'Meal') }));
 }
 function openAddNap() {
   const log = getLog();

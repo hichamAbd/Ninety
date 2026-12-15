@@ -274,6 +274,24 @@ with sync_playwright() as p:
         check(pg.text_content('.today-target .pick-show') == '07:00' and pg.evaluate("localStorage.getItem('ninety.tonight')") is None, 'Back to usual from Today')
         ctx.close()
 
+    # Today: a big meal.
+    for scheme in ('light', 'dark'):
+        ctx, pg = page_for(b, scheme=scheme)
+        pg.goto(BASE + '?now=2026-12-10T21:40'); pg.wait_for_selector('#dial svg')
+        pg.click('#tab-today'); pg.wait_for_selector('#page-today:not([hidden]) .log')
+        check(pg.locator('.add-btn').all_text_contents() == ['+ Coffee', '+ Meal', '+ Nap', '+ Woke up'], 'four add buttons')
+        pg.click('.add-btn:has-text("Meal")'); pg.wait_for_selector('#sheet:not([hidden])')
+        check(pg.text_content('#sheet-title') == 'Add a big meal', 'meal form opens')
+        pg.fill('#sheet input[type=time]', '21:00'); pg.dispatch_event('#sheet input[type=time]', 'input')
+        pg.click('#sheet button:has-text("Add meal")'); pg.wait_for_selector('#sheet', state='hidden')
+        check(sp(pg.locator('.log-what').first.inner_text()) == 'Big meal' and pg.text_content('.log-time') == '21:00', 'meal on the list')
+        titles = pg.locator('#page-today .adv strong').all_text_contents()
+        check(titles[:2] == ['A late meal may make your night more broken', 'Big meal at 21:00'], f'meal advice: {titles[:2]}')
+        pg.screenshot(path=f'{OUT}/{scheme}-today-meal.png', full_page=True)
+        pg.click('#tab-tonight'); pg.wait_for_timeout(200)
+        check('late meal' in pg.text_content('#today-hint') and pg.locator('#today-hint').is_visible(), 'Tonight hint for a late meal')
+        ctx.close()
+
     # The Naps page can add a nap to today's list.
     ctx, pg = page_for(b)
     pg.goto(BASE + '?now=2026-12-10T13:32'); pg.wait_for_selector('#dial svg')

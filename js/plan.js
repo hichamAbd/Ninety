@@ -278,7 +278,7 @@ export const dayName = (d) => DAYS[d.getDay()];
 // ---------- today's list: naps, coffees and when you woke up ----------
 // Kept for one day only. A day runs from 04:00 to 03:59 the next morning, so a late
 // evening and the small hours count with the day before, and an early riser starts fresh.
-// Stored as { day: ms, woke: 'HH:MM' | null, items: [{ id, type: 'coffee', at: ms, size }, { id, type: 'nap', at: ms, min }] }.
+// Stored as { day: ms, woke: 'HH:MM' | null, items: [{ id, type: 'coffee', at: ms, size }, { id, type: 'nap', at: ms, min }, { id, type: 'meal', at: ms }] }.
 
 export const DAY_STARTS_AT = 4; // hour
 export const COFFEE_SIZES = ['small', 'regular', 'strong'];
@@ -299,6 +299,7 @@ export function cleanLog(raw, now) {
     if (!it || !Number.isFinite(it.at) || dayKey(new Date(it.at)) !== day) continue;
     if (it.type === 'coffee' && COFFEE_SIZES.includes(it.size)) out.items.push({ id: String(it.id || it.at), type: 'coffee', at: it.at, size: it.size });
     if (it.type === 'nap' && Number.isFinite(it.min) && it.min >= 5 && it.min <= 180) out.items.push({ id: String(it.id || it.at), type: 'nap', at: it.at, min: Math.round(it.min) });
+    if (it.type === 'meal') out.items.push({ id: String(it.id || it.at), type: 'meal', at: it.at });
   }
   out.items.sort((a, b) => a.at - b.at);
   return out;
@@ -330,8 +331,9 @@ const RANK = { good: 0, info: 1, warn: 2 };
 
 /**
  * Notes for tonight from today's list. Advice only: the bedtime itself doesn't move.
- * Each note: { kind: 'woke' | 'coffee' | 'nap', tone, ... }.
- * `summary`: 'empty', 'clear' (nothing in the way) or 'harder' (something may delay sleep),
+ * Each note: { kind: 'woke' | 'coffee' | 'nap' | 'meal', tone, ... }.
+ * `summary`: 'empty', 'clear' (nothing in the way), 'harder' (something may delay sleep)
+ * or 'restless' (only a late big meal, linked to waking in the night),
  * with `nextStart`, the next cycle start after bedtime (same wake-up, one cycle fewer, 3 or more).
  */
 export function todayNotes(now, s, o, log) {
@@ -359,11 +361,21 @@ export function todayNotes(now, s, o, log) {
     const tone = np.timing === 'late' || np.timing === 'night' || np.length === 'long' ? 'warn' : n.min >= 35 ? 'info' : 'good';
     notes.push({ kind: 'nap', tone, at: np.start, min: n.min, timing: np.timing, length: np.length, wake: np.wake });
   }
+  // Big meals: the latest one counts. Within the "last big meal" time before bed (3 h by default)
+  // it's linked to waking more in the night, not to falling asleep later.
+  const meals = log.items.filter((i) => i.type === 'meal');
+  if (meals.length) {
+    const last = meals[meals.length - 1];
+    const hb = (p.bed - last.at) / 3600e3;
+    notes.push({ kind: 'meal', tone: hb < s.mealH ? 'warn' : 'good', at: new Date(last.at), hoursBeforeBed: hb, count: meals.length });
+  }
   const empty = !log.woke && !log.items.length;
-  const harder = notes.some((n) => n.tone === 'warn');
+  // A late meal makes the night more broken; the rest make falling asleep harder.
+  const harder = notes.some((n) => n.tone === 'warn' && n.kind !== 'meal');
+  const restless = notes.some((n) => n.tone === 'warn' && n.kind === 'meal');
   let nextStart = null;
   if (p.mode !== 'bed' && p.cycles - 1 >= 3) nextStart = planTonight(now, s, o, p.cycles - 1).bed;
   let earlierStart = null;
   if (p.mode !== 'bed' && fittingCycles(s).includes(p.cycles + 1)) earlierStart = planTonight(now, s, o, p.cycles + 1).bed;
-  return { plan: p, notes, summary: empty ? 'empty' : harder ? 'harder' : 'clear', nextStart, earlierStart };
+  return { plan: p, notes, summary: empty ? 'empty' : harder ? 'harder' : restless ? 'restless' : 'clear', nextStart, earlierStart };
 }

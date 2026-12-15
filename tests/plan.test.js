@@ -190,6 +190,21 @@ t('today: notes and the summary (advice only, bedtime unchanged)', () => {
   assert.equal(early.notes[0].early, true); assert.equal(hm(early.earlierStart), '21:45');
 });
 
+t('today: big meals (latest one counts; a late one means a more broken night)', () => {
+  const now = at('2026-12-10T22:00'); const day = dayKey(now);
+  const mk = (items) => cleanLog({ day, woke: null, items }, now);
+  let tn = todayNotes(now, S, null, mk([{ id: 'm1', type: 'meal', at: +at('2026-12-10T12:30') }, { id: 'm2', type: 'meal', at: +at('2026-12-10T21:00') }]));
+  const meal = tn.notes.find((n) => n.kind === 'meal');
+  assert.equal(meal.tone, 'warn'); assert.equal(hm(meal.at), '21:00'); assert.equal(meal.count, 2);
+  assert.equal(tn.summary, 'restless'); // not "harder": meals aren't linked to falling asleep later
+  tn = todayNotes(now, S, null, mk([{ id: 'm', type: 'meal', at: +at('2026-12-10T19:30') }]));
+  assert.equal(tn.notes[0].tone, 'good'); assert.equal(tn.summary, 'clear'); // 3 h 45 before 23:15
+  tn = todayNotes(now, S, null, mk([{ id: 'm', type: 'meal', at: +at('2026-12-10T21:00') }, { id: 'c', type: 'coffee', at: +at('2026-12-10T21:00'), size: 'regular' }]));
+  assert.equal(tn.summary, 'harder'); // the coffee wins
+  tn = todayNotes(now, { ...S, mealH: 2 }, null, mk([{ id: 'm', type: 'meal', at: +at('2026-12-10T21:00') }]));
+  assert.equal(tn.notes[0].tone, 'good'); // follows the "last big meal" setting
+});
+
 t('settings are cleaned', () => {
   const c = clean({ wakeWeekday: '6:30', wakeWeekend: 'nope', cycles: 9, cycleMin: 93, latencyMin: -4, coffeeH: '8', mealH: 2.3, dimMin: 100, extra: 1 });
   assert.equal(c.wakeWeekday, '06:30'); assert.equal(c.wakeWeekend, DEFAULTS.wakeWeekend);

@@ -162,6 +162,8 @@ export const TODAY_ADVICE = {
       t.nextStart
         ? `Go to bed at ${hm(t.plan.bed)} if you feel sleepy. If you don’t, wait for the next cycle start at ${hm(t.nextStart)} rather than lying awake, and keep ${hm(wake)} tomorrow.`
         : `Go to bed when you feel sleepy rather than lying awake, and keep your wake-up time (${hm(wake)}).`],
+    restless: ['warn', 'A late meal may make your night more broken',
+      `Keep lights out at ${hm(t.plan.bed)} and ${hm(wake)} tomorrow. A big meal close to bed is linked to waking more often in the night, not to falling asleep later.`],
   }[t.summary]),
   woke: (n, t) => (n.tone === 'warn'
     ? ['warn', `You slept in by ${dur(n.diff)}`, `You’ve been awake for less time than usual, so you may not feel sleepy by ${hm(t.plan.bed)}. Keep tomorrow’s wake-up time anyway: sleeping in again makes the next night harder.`]
@@ -188,6 +190,12 @@ export const TODAY_ADVICE = {
     if (n.tone === 'info') return ['info', what, 'A longer nap takes the edge off your sleepiness tonight, but it was early enough.'];
     return ['good', what, 'Short and early: it shouldn’t get in the way of tonight.'];
   },
-  sources: [SRC.coffee, SRC.coffeeDose, SRC.napEight, SRC.napWhen, SRC.stimulus],
+  meal: (n, t) => {
+    const when = `${dur(Math.max(0, Math.round(n.hoursBeforeBed * 60)))} before bed`;
+    const which = n.count > 1 ? 'Your latest big meal' : 'A big meal';
+    if (n.tone === 'good') return ['good', `Big meal at ${hm(n.at)}`, `${which} ${when}: early enough.`];
+    return ['warn', `Big meal at ${hm(n.at)}`, `${which} ${when}. Eating within about 3 hours of bed is linked to waking more often in the night, though not to taking longer to fall asleep. The evidence is mixed, so keep your bedtime (${hm(t.plan.bed)}) and keep anything later light.`];
+  },
+  sources: [SRC.coffee, SRC.coffeeDose, SRC.napEight, SRC.napWhen, SRC.meal, SRC.mealFat, SRC.mealLab, SRC.stimulus],
 };
 
