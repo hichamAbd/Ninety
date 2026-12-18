@@ -31,6 +31,9 @@ const SRC = {
   napInsomnia: { label: 'AASM, Treatments for insomnia (patient guide)', url: 'https://aasm.org/wp-content/uploads/2021/08/Behavioral-and-Psychological-Treatments-for-Insomnia-Patient-Guide.pdf' },
   appleSleep: { label: 'Apple Support, Use Sleep on iPhone', url: 'https://support.apple.com/108906' },
   appleSchedule: { label: 'iPhone User Guide, Change sleep schedules', url: 'https://support.apple.com/guide/iphone/iph304a683a0/ios' },
+  watchStudy: { label: 'Accuracy of three wearables for sleep tracking, Sensors, 2024', url: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC11511193/' },
+  appleStages: { label: 'Apple, Estimating sleep stages from Apple Watch, 2025', url: 'https://www.apple.com/kr/health/pdf/Estimating_Sleep_Stages_from_Apple_Watch_Oct_2025.pdf' },
+  watchSleep: { label: 'Apple Watch User Guide, Track your sleep', url: 'https://support.apple.com/guide/watch/apd830528336/watchos' },
 };
 
 export const GUIDE = {
@@ -121,6 +124,20 @@ export const GUIDE = {
 
 // ---------- the Naps page: advice for the nap picked ----------
 // Each item: [tone, title, text]. tone: good, warn, tip or info.
+// The Nights page: how far to trust what the Watch recorded.
+GUIDE.watch = {
+  title: 'How good are the Watch’s stages?',
+  body: () => [
+    'A sleep lab tells the stages apart from brain waves. The Apple Watch can’t see those: it estimates the stages from how you move and from your heart rate. Its stages are a good guess, not a measurement.',
+    'Total sleep is the solid part. In a 2024 study, 29 adults slept in a lab wearing an Apple Watch Series 8: it caught 97% of the time they were asleep, and its total sleep was close to the lab’s.',
+    'The stages were rougher. On average the Watch counted about 43 minutes too little deep sleep and 45 minutes too much core sleep (light sleep). REM was close.',
+    'So trust the times and the total, and read the stage mix as a rough picture. A short or broken night now and then is normal and says little on its own.',
+    'The cycle length on this page is the time from the start of one REM period to the start of the next, since each cycle ends in REM. Cycles vary from night to night and between people, so treat one night’s number as a hint before you change your setting.',
+  ],
+  sources: [SRC.watchStudy, SRC.appleStages, SRC.cycles, SRC.stages],
+};
+GUIDE.noSleep = { sources: [SRC.watchSleep] };
+
 export const NAP_ADVICE = {
   timing: (n, p) => ({
     window: ['good', 'Good time for a nap', `Between noon and 3 pm is best if you sleep at night, and this one ends more than 8 hours before tonight’s bedtime (${hm(p.bed)}).`],

@@ -311,6 +311,101 @@ with sync_playwright() as p:
     pg.screenshot(path=f'{OUT}/dark-naps-320.png')
     ctx.close()
 
+    # Nights: the shortcut's text, as Health would give it (Thursday 17 Dec, Paris time).
+    from datetime import datetime, timedelta
+    plan = [('awake', 22), ('core', 25), ('deep', 45), ('core', 15), ('rem', 15), ('core', 30), ('deep', 30), ('core', 20), ('rem', 20),
+            ('core', 40), ('deep', 15), ('core', 20), ('rem', 25), ('awake', 4), ('core', 46), ('deep', 5), ('core', 20), ('rem', 25),
+            ('core', 30), ('rem', 20), ('awake', 6)]
+    def sleep_text(names):
+        at = datetime(2026, 12, 17, 23, 0); lines = []
+        f = lambda d: d.strftime('%Y-%m-%dT%H:%M:%S') + '+01:00'
+        for stage, m in plan:
+            lines.append(f'{f(at)}|{f(at + timedelta(minutes=m))}|{names[stage]}'); at += timedelta(minutes=m)
+        return '\n'.join(['NINETY-SLEEP 1', f'{f(datetime(2026, 12, 17, 23, 0))}|{f(at)}|{names["inbed"]}'] + lines)
+    EN = sleep_text({'awake': 'Awake', 'core': 'Core', 'deep': 'Deep', 'rem': 'REM', 'inbed': 'In Bed'})
+    FR = sleep_text({'awake': 'Éveillé', 'core': 'Sommeil principal', 'deep': 'Sommeil profond', 'rem': 'Sommeil paradoxal', 'inbed': 'Au lit'})
+    total = sum(m for _, m in plan)
+    asleep = total - 22 - 4 - 6
+    want_big = f'{asleep // 60} h {asleep % 60:02d}'
+    code = open(os.path.join(ROOT, 'js', 'shortcut.js')).read()
+
+    for scheme, width in (('light', 390), ('dark', 390), ('light', 320)):
+        ctx, pg = page_for(b, width=width, scheme=scheme)
+        ctx.grant_permissions(['clipboard-read', 'clipboard-write'], origin=BASE[:-1])
+        pg.add_init_script("window.__ninetyOpen = (u) => { window.__opened = u; };")
+        pg.goto(BASE + '?now=2026-12-18T07:30'); pg.wait_for_selector('#dial svg')
+        check(pg.locator('.tab').count() == 4, f'four tabs ({scheme} {width})')
+        pg.click('#tab-nights'); pg.wait_for_selector('#page-nights:not([hidden]) .nights-empty')
+        if width == 390:
+            pg.screenshot(path=f'{OUT}/{scheme}-nights-empty.png', full_page=True)
+        if scheme == 'light' and width == 390:
+            pg.click('#page-nights .row:has-text("Set up the shortcut")'); pg.wait_for_selector('#sheet:not([hidden])')
+            check(pg.text_content('#sheet-title') == 'Set up the shortcut', 'setup sheet opens')
+            pg.screenshot(path=f'{OUT}/sheet-shortcut.png')
+            pg.click('#sheet-body button:has-text("Copy the shortcut code")'); pg.wait_for_timeout(150)
+            clip = pg.evaluate('navigator.clipboard.readText()')
+            lines = clip.split('\n')
+            check(len(lines) == 15 and all(l.startswith('YnBsaXN0') and l in code for l in lines), 'Copy gives the 15 lines of shortcut code')
+            pg.click('#sheet-close'); pg.wait_for_selector('#sheet', state='hidden')
+        pg.click('#btn-get'); pg.wait_for_timeout(100)
+        check(pg.evaluate('window.__opened') == 'shortcuts://run-shortcut?name=Ninety%20Sleep', 'Get from Health opens the shortcut by name')
+        check(pg.locator('.nights-ready').is_visible(), 'back from the shortcut: Paste is offered')
+        # The shortcut copied the sleep; Paste from Health reads it.
+        pg.evaluate('(t) => navigator.clipboard.writeText(t)', EN)
+        pg.click('.nights-ready #btn-paste'); pg.wait_for_selector('.nights-card')
+        check(pg.evaluate("localStorage.getItem('ninety.pending')") is None, 'pending cleared after paste')
+        check(sp(pg.text_content('.nc-big')) == want_big, f'asleep {want_big}')
+        check(pg.text_content('.nc-kicker') == 'Thursday night, up Friday', 'names the night')
+        rows = [sp(x) for x in pg.locator('.nc-rows .tr-time').all_text_contents()]
+        check(rows[0] == '23:22' and rows[2] == '4 min', f'fell asleep 23:22, 4 min awake ({rows})')
+        check(pg.locator('.hyp-lane').count() == 4 and pg.locator('.st-row').count() == 4, 'four stage lanes and totals')
+        check(pg.evaluate('document.documentElement.scrollWidth <= innerWidth'), f'Nights fits at {width} ({scheme})')
+        pg.screenshot(path=f'{OUT}/{scheme}-nights-{width}.png', full_page=True)
+        if scheme == 'light' and width == 390:
+            # His numbers: tap to use.
+            pg.click('.use-btn:has-text("Use 20 min")'); pg.wait_for_timeout(100)
+            check(pg.evaluate('window.NINETY.settings().latencyMin') == 20, 'fall-asleep time used: 20 min')
+            pg.click('.use-btn:has-text("Use 95 min")'); pg.wait_for_timeout(100)
+            check(pg.evaluate('window.NINETY.settings().cycleMin') == 95, 'cycle length used: 95 min')
+            check(pg.locator('.yours-same').count() == 2, 'both now say "Same as your setting"')
+            pg.click('#toast-btn'); pg.wait_for_timeout(100)
+            check(pg.evaluate('window.NINETY.settings().cycleMin') == 90, 'Undo puts the cycle back')
+            pg.click('.use-btn:has-text("on Today")'); pg.wait_for_timeout(100)
+            check(pg.evaluate('window.NINETY.log().woke') == rows[1], 'wake-up put on Today')
+            pg.click('#page-nights .text-btn:has-text("How good")'); pg.wait_for_selector('#sheet:not([hidden])')
+            check(pg.text_content('#sheet-title') == 'How good are the Watch’s stages?', 'stage accuracy sheet')
+            pg.screenshot(path=f'{OUT}/sheet-watch.png')
+            pg.click('#sheet-close'); pg.wait_for_selector('#sheet', state='hidden')
+            # Survives a reload; a pending return opens on Nights.
+            pg.evaluate("localStorage.setItem('ninety.pending', String(Date.now()))")
+            pg.reload(); pg.wait_for_selector('#page-nights:not([hidden]) .nights-card')
+            check(pg.locator('.nights-ready').is_visible(), 'reopened by the shortcut: Nights tab with Paste')
+            # Errors.
+            pg.evaluate("window.NINETY.usePasted('hello')")
+            check('isn’t sleep from the shortcut' in pg.text_content('#toast-text'), 'not from the shortcut: a toast')
+            pg.evaluate("window.NINETY.usePasted('NINETY-SLEEP 1\\n')"); pg.wait_for_selector('#sheet:not([hidden])')
+            check(pg.text_content('#sheet-title') == 'No sleep found', 'nothing in Health: explained')
+            pg.click('#sheet-close'); pg.wait_for_selector('#sheet', state='hidden')
+            pg.evaluate("window.NINETY.usePasted('NINETY-SLEEP 1\\n2026-12-17T23:00:00+01:00|2026-12-18T07:00:00+01:00|Kitchen')"); pg.wait_for_selector('#sheet:not([hidden])')
+            check('Kitchen' in pg.text_content('#sheet-body'), 'unknown stage names are shown')
+            pg.click('#sheet-close'); pg.wait_for_selector('#sheet', state='hidden')
+            check(pg.locator('.nights-card').count() == 1, 'a failed paste keeps the night')
+            pg.click('#page-nights .row:has-text("Forget this night")'); pg.wait_for_timeout(100)
+            check(pg.evaluate('window.NINETY.night()') is None and pg.locator('.nights-empty').count() == 1, 'Forget this night')
+            pg.click('#toast-btn'); pg.wait_for_timeout(100)
+            check(pg.evaluate('window.NINETY.night()') is not None, 'Undo brings it back')
+        ctx.close()
+
+    # No clipboard permission: the paste box, with French names.
+    ctx, pg = page_for(b)
+    pg.goto(BASE + '?now=2026-12-18T07:30'); pg.wait_for_selector('#dial svg')
+    pg.click('#tab-nights'); pg.wait_for_selector('#page-nights:not([hidden]) .nights-empty')
+    pg.click('#btn-paste'); pg.wait_for_selector('#sheet:not([hidden]) .paste-box')
+    check(pg.text_content('#sheet-title') == 'Paste your sleep', 'clipboard refused: paste box')
+    pg.fill('.paste-box', FR); pg.click('#sheet-body button:has-text("Read")'); pg.wait_for_selector('.nights-card')
+    check(sp(pg.text_content('.nc-big')) == want_big, 'French stage names read the same night')
+    ctx.close()
+
     # Install button: shown in a tab, hidden in home-screen mode.
     ctx, pg = page_for(b)
     pg.goto(BASE); pg.wait_for_selector('#dial svg')

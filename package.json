@@ -4,6 +4,6 @@
   "type": "module",
   "description": "Only for the tests. The app itself has no build step.",
   "scripts": {
-    "test": "TZ=Europe/Paris node tests/plan.test.js"
+    "test": "TZ=Europe/Paris node tests/plan.test.js && TZ=Europe/Paris node tests/nights.test.js"
   }
 }

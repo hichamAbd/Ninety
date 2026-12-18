@@ -6,11 +6,15 @@ import {
 } from './plan.js';
 import { dialSVG } from './dial.js';
 import { GUIDE, NAP_ADVICE, TODAY_ADVICE, COFFEE_SIZE } from './guide.js';
+import { parseSleep, pickNight, summarise, toSetting, packNight, unpackNight } from './nights.js';
+import { SHORTCUT_NAME, SHORTCUT_CODE } from './shortcut.js';
 
-const APP_VERSION = 6; // also in version.json and the cache name in sw.js: bump all three together
+const APP_VERSION = 7; // also in version.json and the cache name in sw.js: bump all three together
 const KEY = 'ninety.settings'; // every key starts with "ninety": all his apps share one web address
 const TONIGHT_KEY = 'ninety.tonight'; // a wake-up or bedtime picked at the top, for tonight only
 const LOG_KEY = 'ninety.today'; // today's naps, coffees and wake-up time; starts empty each day
+const NIGHT_KEY = 'ninety.night'; // the last night pasted from Health: { pastedAt, segs }
+const PENDING_KEY = 'ninety.pending'; // when Get from Health was tapped, so the return offers Paste
 
 const $ = (id) => document.getElementById(id);
 const root = document.documentElement;
@@ -417,7 +421,7 @@ function renderToday() {
       h('button', { class: 'add-btn', type: 'button', text: log.woke ? 'Woke up' : '+ Woke up', onclick: openWoke })),
     ...sources(TODAY_ADVICE.sources));
 }
-function refresh() { render({ force: true }); if (activeTab === 'today') renderToday(); }
+function refresh() { render({ force: true }); if (activeTab === 'today') renderToday(); if (activeTab === 'nights') renderNights(); }
 
 function addItem(item, label) {
   const log = getLog();
@@ -470,16 +474,263 @@ function openWoke() {
     } }));
 }
 
+// ---------- Nights page: last night from Apple Health, through the "Ninety Sleep" shortcut ----------
+// A web app can't read Health. The shortcut copies the last 2 days of sleep and reopens Ninety;
+// Paste from Health reads the clipboard (js/nights.js parses it). Only the last night is kept.
+function getNight() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(NIGHT_KEY) || 'null');
+    const segs = raw && unpackNight(raw.segs);
+    return segs ? { pastedAt: raw.pastedAt, segs } : null;
+  } catch { return null; }
+}
+function saveNight(n) {
+  try { if (n) localStorage.setItem(NIGHT_KEY, JSON.stringify({ pastedAt: n.pastedAt, segs: packNight(n.segs) })); else localStorage.removeItem(NIGHT_KEY); } catch { /* storage full or blocked */ }
+}
+/** When Get from Health was tapped, if within the last 10 minutes; else 0. */
+function pendingSince() {
+  try { const v = Number(localStorage.getItem(PENDING_KEY)); return v && Date.now() - v < 10 * 60e3 ? v : 0; } catch { return 0; }
+}
+function setPending(on) {
+  try { if (on) localStorage.setItem(PENDING_KEY, String(Date.now())); else localStorage.removeItem(PENDING_KEY); } catch { /* ignore */ }
+}
+const openUrl = (u) => { if (window.__ninetyOpen) window.__ninetyOpen(u); else location.href = u; }; // tests catch it
+
+function getFromHealth() {
+  setPending(true);
+  openUrl(`shortcuts://run-shortcut?name=${encodeURIComponent(SHORTCUT_NAME)}`);
+  renderNights();
+}
+async function pasteFromHealth() {
+  let text = null;
+  try { if (navigator.clipboard && navigator.clipboard.readText) text = await navigator.clipboard.readText(); } catch { text = null; }
+  if (text == null) openPasteBox(); else usePasted(text);
+}
+function openPasteBox() {
+  const box = h('textarea', { class: 'paste-box', rows: '5', 'aria-label': 'Your sleep from the shortcut', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  openSheet('Paste your sleep',
+    h('p', { text: 'Ninety wasn’t allowed to read what you copied. Press and hold in the box, tap Paste, then tap Read.' }),
+    box,
+    h('button', { class: 'btn btn-primary btn-wide', type: 'button', text: 'Read', onclick: () => usePasted(box.value) }));
+}
+/** Reads what the shortcut copied and keeps the night. Returns true when a night was added. */
+function usePasted(text) {
+  const r = parseSleep(text);
+  const segs = r.ok ? pickNight(r.samples) : null;
+  if (!segs) { pasteError(r.ok ? { error: 'empty' } : r); return false; }
+  saveNight({ pastedAt: now().getTime(), segs }); setPending(false);
+  if (sheetOpen) closeSheet();
+  if (activeTab === 'nights') renderNights(); else showTab('nights');
+  toast(r.unknown.length ? 'Night added. Some records had names Ninety doesn’t know.' : 'Last night added');
+  return true;
+}
+function pasteError(r) {
+  if (r.error === 'not-ninety') { toast('That isn’t sleep from the shortcut. Tap Get from Health first.'); return; }
+  if (r.error === 'empty') {
+    openSheet('No sleep found',
+      h('p', { text: 'Health has no night’s sleep from the last 2 days, so there’s nothing to show yet.' }),
+      h('p', { text: 'To record your sleep, wear your Apple Watch to bed with Sleep tracking on. Then tap Get from Health in the morning.' }),
+      sources(GUIDE.noSleep.sources));
+    return;
+  }
+  if (r.error === 'unknown') {
+    openSheet('Ninety couldn’t read the stages',
+      h('p', { text: 'The shortcut copied your sleep times, but the stage names were missing or new to Ninety:' }),
+      h('p', { class: 'mono-ish', text: r.unknown.slice(0, 6).map((w) => `“${w}”`).join(', ') }),
+      h('p', { text: 'Ninety needs an update to read them. Note these words for that update.' }));
+    return;
+  }
+  openSheet('Ninety couldn’t read the times',
+    h('p', { text: 'The shortcut copied something, but not in the form Ninety expects. The first line was:' }),
+    h('p', { class: 'mono-ish', text: r.firstLine || '(empty)' }),
+    h('p', { text: 'Check the shortcut’s Format Date actions are set to ISO 8601 with the time.' }));
+}
+
+function openShortcutSetup() {
+  const copy = h('button', { class: 'btn btn-primary btn-wide', type: 'button' }, icon('copy'), h('span', { text: 'Copy the shortcut code' }));
+  copy.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(SHORTCUT_CODE); toast('Shortcut code copied'); } catch { toast('Couldn’t copy. Try again.'); }
+  });
+  const li = (...kids) => h('li', null, h('span', null, ...kids));
+  const b = (t) => h('b', { text: t });
+  openSheet('Set up the shortcut',
+    h('p', { text: 'Once only. Apple doesn’t let web apps read Health, so a shortcut does it: Ninety Sleep reads your sleep from the last 2 days, copies it and comes back here. Nothing leaves your iPhone.' }),
+    copy,
+    h('ol', { class: 'howto' },
+      li('Run your ', b('Paste helper'), ' shortcut.'),
+      li('In Shortcuts, tap ', b('+'), ' and add any action, for example a comment.'),
+      li('Press and hold that action, tap ', b('Coller en dessous'), ', then delete the action you added.'),
+      li('Name the shortcut ', b(SHORTCUT_NAME), ' exactly: Get from Health opens it by that name.'),
+      li('Check the first Health action looks for ', b('Sommeil'), ' over the last 2 days.'),
+      li('Run it once and allow access to your sleep data.')),
+    h('h3', { text: 'Each morning' }),
+    h('p', { text: 'Tap Get from Health. The shortcut copies your sleep and reopens Ninety. Then tap Paste from Health.' }),
+    h('p', { text: 'If your iPhone says it can’t open the link at the end, delete the shortcut’s last action (Ouvrir les URL) and come back to Ninety yourself.' }));
+}
+
+const STAGE_INFO = {
+  awake: { label: 'Awake', sub: '' },
+  rem: { label: 'REM', sub: 'Dream sleep' },
+  core: { label: 'Core', sub: 'Light sleep' },
+  deep: { label: 'Deep', sub: 'Deepest sleep' },
+  asleep: { label: 'Asleep', sub: 'No stage recorded' },
+};
+/** Stage lanes like the Health app's chart: one row per stage, bars along the night. */
+function stagesChart(segs, x) {
+  const lanes = x.hasStages ? ['awake', 'rem', 'core', 'deep'] : ['awake', 'asleep'];
+  const shown = segs.filter((s) => s.stage !== 'inbed');
+  const t0 = shown[0].start; const t1 = shown.at(-1).end; const span = t1 - t0;
+  const pct = (ms) => `${((ms - t0) / span) * 100}%`;
+  // Hour lines every 2 hours (every 3 on a long night), labelled underneath.
+  const every = span > 11 * 3600e3 ? 3 : 2;
+  const hours = [];
+  const first = new Date(t0); first.setMinutes(0, 0, 0); first.setHours(first.getHours() + 1);
+  for (let d = first; +d < t1; d = new Date(+d + 3600e3)) {
+    const f = (+d - t0) / span;
+    if (d.getHours() % every === 0 && f > 0.06 && f < 0.94) hours.push(+d);
+  }
+  const chart = h('div', { class: 'hyp', role: 'img', 'aria-label': `Sleep stages from ${hm(new Date(t0))} to ${hm(new Date(t1))}. Totals are listed below.` });
+  for (const k of lanes) {
+    const track = h('div', { class: 'hyp-track' });
+    for (const t of hours) { const line = h('span', { class: 'hyp-line' }); line.style.left = pct(t); track.append(line); }
+    for (const s of shown) {
+      const lane = s.stage === 'asleep' && x.hasStages ? 'core' : s.stage;
+      if (lane !== k) continue;
+      const bar = h('span', { class: `hyp-bar st-${s.stage}` });
+      bar.style.left = pct(s.start); bar.style.width = `${((s.end - s.start) / span) * 100}%`;
+      track.append(bar);
+    }
+    chart.append(h('div', { class: 'hyp-lane' }, h('span', { class: 'hyp-name', text: STAGE_INFO[k].label }), track));
+  }
+  const axis = h('div', { class: 'hyp-axis', 'aria-hidden': 'true' });
+  const inner = h('div', { class: 'hyp-ticks' });
+  for (const t of hours) { const tick = h('span', { class: 'hyp-tick', text: hm(new Date(t)) }); tick.style.left = pct(t); inner.append(tick); }
+  axis.append(inner);
+  chart.append(axis);
+  return chart;
+}
+
+function renderNights() {
+  const page = $('page-nights'); if (!page) return;
+  page.textContent = '';
+  const n = getNight(); const x = n && summarise(n.segs);
+  const ready = pendingSince() > 0;
+  page.append(
+    h('h1', { class: 'page-title', text: 'Nights' }),
+    h('p', { class: 'page-sub', text: 'Last night from your Apple Watch, read from the Health app by a shortcut.' }));
+
+  const getBtn = (primary) => h('button', { class: `btn btn-wide${primary ? ' btn-primary' : ''}`, type: 'button', id: 'btn-get', onclick: getFromHealth }, icon('heart'), h('span', { text: 'Get from Health' }));
+  const pasteBtn = (primary) => h('button', { class: `btn btn-wide${primary ? ' btn-primary' : ''}`, type: 'button', id: 'btn-paste', onclick: pasteFromHealth }, icon('paste'), h('span', { text: 'Paste from Health' }));
+
+  if (ready) {
+    page.append(h('div', { class: 'card nights-ready', role: 'status' },
+      h('p', { class: 'nr-head', text: 'Back from the shortcut?' }),
+      h('p', { class: 'nr-text', text: 'Your sleep is copied. Paste it here.' }),
+      pasteBtn(true)));
+  }
+
+  if (!x) {
+    page.append(h('div', { class: 'card nights-empty' },
+      h('p', { class: 'ne-head', text: 'See how you slept' }),
+      h('p', { text: 'When you fell asleep and woke up, how long you slept against your plan, and your sleep stages.' }),
+      h('p', { text: 'Set up the shortcut once. Then each morning tap Get from Health, and Paste from Health when it brings you back.' })));
+    page.append(h('div', { class: 'nights-actions' }, ready ? null : getBtn(true), ready ? null : pasteBtn(false)));
+  } else {
+    const fell = new Date(x.fellAsleep); const woke = new Date(x.wokeUp);
+    const p = planFor(fell, S);
+    const planMin = S.cycles * S.cycleMin;
+    const card = h('div', { class: 'card nights-card' },
+      h('p', { class: 'nc-kicker', text: `${dayName(fell.getHours() < 12 ? new Date(+fell - 12 * 3600e3) : fell)} night, up ${dayName(woke)}` }),
+      h('p', { class: 'nc-big', text: dur(x.asleepMin) }),
+      h('p', { class: 'nc-sub', text: `Asleep. Your plan: ${dur(planMin)}, ${S.cycles} cycles.` }),
+      x.asleepMin < 420 ? h('p', { class: 'nc-note', text: 'Under the 7 hours adults need.' }) : null,
+      h('div', { class: 'nc-rows' },
+        timeRow('Fell asleep', `Lights out in your plan: ${hm(p.bed)}`, hm(fell)),
+        timeRow('Woke up', `Your usual wake-up: ${hm(p.wake)}`, hm(woke)),
+        timeRow('Awake in the night', '', dur(x.min.awake))));
+    page.append(card);
+
+    page.append(h('h3', { class: 'page-h3', text: x.hasStages ? 'Stages' : 'Asleep and awake' }), stagesChart(n.segs, x));
+    const totals = h('ul', { class: 'rows stage-totals' });
+    const order = x.hasStages ? ['awake', 'rem', 'core', 'deep', ...(x.min.asleep ? ['asleep'] : [])] : ['awake', 'asleep'];
+    for (const k of order) {
+      const share = k === 'awake' || !x.asleepMin ? '' : `${Math.round((x.min[k] / x.asleepMin) * 100)}%`;
+      totals.append(h('li', { class: 'st-row' },
+        h('span', { class: `st-swatch st-${k}`, 'aria-hidden': 'true' }),
+        h('span', { class: 'st-name' }, STAGE_INFO[k].label, STAGE_INFO[k].sub ? h('small', { text: STAGE_INFO[k].sub }) : null),
+        h('span', { class: 'st-share', text: share }),
+        h('span', { class: 'st-min', text: dur(x.min[k]) })));
+    }
+    page.append(totals,
+      h('button', { class: 'text-btn', type: 'button', text: 'How good are the Watch’s stages?', onclick: () => openWhy('watch') }));
+
+    // His own numbers: shown, and used only when he taps.
+    const items = [];
+    if (x.beforeMin != null) {
+      items.push({ key: 'latencyMin', title: 'Time to fall asleep', unit: 'min', value: toSetting(x.beforeMin, LIMITS.latencyMin),
+        text: `${dur(x.beforeMin)} from your first In bed or Awake record to sleep. Your setting: ${S.latencyMin} min.` });
+    }
+    if (x.cycleMin != null) {
+      items.push({ key: 'cycleMin', title: 'Cycle length', unit: 'min', value: toSetting(x.cycleMin, LIMITS.cycleMin),
+        text: `About ${x.cycleMin} min from one REM period to the next (${x.remPeriods} periods). Your setting: ${S.cycleMin} min.` });
+    }
+    const list = h('ul', { class: 'advice yours' });
+    for (const it of items) {
+      const same = S[it.key] === it.value;
+      list.append(h('li', { class: 'adv adv-tip' },
+        h('span', { class: 'adv-dot', 'aria-hidden': 'true' }),
+        h('span', { class: 'adv-body' }, h('strong', { text: it.title }), h('span', { text: it.text }),
+          same ? h('span', { class: 'yours-same', text: 'Same as your setting.' })
+            : h('button', { class: 'use-btn', type: 'button', text: `Use ${it.value} ${it.unit}`, onclick: () => useSetting(it.key, it.value, it.title) }))));
+    }
+    const log = getLog();
+    if (dayKey(woke) === log.day) {
+      const w = hm(woke);
+      list.append(h('li', { class: 'adv adv-tip' },
+        h('span', { class: 'adv-dot', 'aria-hidden': 'true' }),
+        h('span', { class: 'adv-body' }, h('strong', { text: 'Today’s wake-up' }),
+          h('span', { text: `You woke at ${w}. The Today page uses it for tonight’s advice.` }),
+          log.woke === w ? h('span', { class: 'yours-same', text: 'On today’s list.' })
+            : h('button', { class: 'use-btn', type: 'button', text: `Put ${w} on Today`, onclick: () => {
+              const l = getLog(); const was = l.woke; l.woke = w; saveLog(l); refresh();
+              toast('Wake-up added to Today', () => { const k = getLog(); k.woke = was; saveLog(k); refresh(); });
+            } }))));
+    }
+    if (list.childNodes.length) page.append(h('h3', { class: 'page-h3', text: 'Your numbers' }), list);
+
+    page.append(h('div', { class: 'nights-actions' }, getBtn(false), ready ? null : pasteBtn(false)),
+      h('p', { class: 'nights-when', text: `From Health at ${hm(new Date(n.pastedAt))}, ${dayName(new Date(n.pastedAt))}.` }));
+  }
+
+  const rows = h('div', { class: 'rows nights-rows' });
+  const row = (ic, label, fn) => h('button', { class: 'row', type: 'button', onclick: fn }, icon(ic), h('span', { class: 'row-label', text: label }), icon('chevron', 'i chev'));
+  rows.append(row('install', 'Set up the shortcut', openShortcutSetup), row('why', 'How good are the Watch’s stages?', () => openWhy('watch')));
+  if (n) {
+    rows.append(row('trash', 'Forget this night', () => {
+      const was = getNight(); saveNight(null); renderNights();
+      toast('Night forgotten', () => { saveNight(was); renderNights(); });
+    }));
+  }
+  page.append(h('h3', { class: 'page-h3', text: 'More' }), rows,
+    h('p', { class: 'foot', text: 'Your sleep stays on this phone. Ninety keeps only the last night.' }));
+}
+function useSetting(key, value, title) {
+  const was = S[key]; S[key] = value; S = clean(S); save(); refresh();
+  toast(`${title}: ${value} min`, () => { S[key] = was; S = clean(S); save(); refresh(); });
+}
+
 // ---------- tabs ----------
+const TABS = ['tonight', 'naps', 'today', 'nights'];
 let activeTab = 'tonight';
 function showTab(id) {
   activeTab = id;
-  for (const k of ['tonight', 'naps', 'today']) {
+  for (const k of TABS) {
     $(`page-${k}`).hidden = k !== id;
     $(`tab-${k}`).setAttribute('aria-selected', String(k === id));
   }
   if (id === 'naps') renderNaps();
   if (id === 'today') renderToday();
+  if (id === 'nights') renderNights();
   if (id === 'tonight') render({ force: true });
   window.scrollTo(0, 0);
 }
@@ -688,7 +939,7 @@ $('btn-now').addEventListener('click', () => { // going to bed now
   setTonight({ mode: 'bed', time: hm(t), setAt: t.getTime() });
   render({ animate: true, force: true });
 });
-for (const k of ['tonight', 'naps', 'today']) $(`tab-${k}`).addEventListener('click', () => showTab(k));
+for (const k of TABS) $(`tab-${k}`).addEventListener('click', () => showTab(k));
 $('today-hint').addEventListener('click', () => showTab('today'));
 $('pick').addEventListener('change', () => {
   const v = $('pick').value; const t = now();
@@ -710,6 +961,11 @@ render({ animate: setupDone, force: true });
 // Keep the times live: check every 15 s, redraw when the minute changes.
 setInterval(() => { if (!document.hidden) { render(); if (activeTab === 'today') renderToday(); } }, 60000);
 setInterval(() => { if (!document.hidden) render(); }, 15000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) render({ force: true }); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  render({ force: true });
+  if (pendingSince()) { if (activeTab === 'nights') renderNights(); else showTab('nights'); } // back from the shortcut
+});
+if (pendingSince()) showTab('nights'); // the shortcut reopened Ninety from scratch
 
-window.NINETY = { version: APP_VERSION, settings: () => ({ ...S }), tonight: () => O, log: () => getLog(), render, showTab }; // for tests
+window.NINETY = { version: APP_VERSION, settings: () => ({ ...S }), tonight: () => O, log: () => getLog(), night: () => getNight(), render, showTab, usePasted }; // for tests

@@ -281,7 +281,7 @@ input[type="time"] {
 /* ---------- tabs ---------- */
 .tabbar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 15;
-  display: grid; grid-template-columns: repeat(3, 1fr);
+  display: grid; grid-template-columns: repeat(4, 1fr);
   padding: 4px calc(var(--safe-r) + 8px) calc(var(--safe-b) + 4px) calc(var(--safe-l) + 8px);
   background: var(--surface); border-top: 1px solid var(--line);
 }
@@ -339,3 +339,55 @@ input[type="time"] {
   .is-drawing .d-arc { animation: none; opacity: 1; }
   .sheet { animation: none; }
 }
+
+/* ---------- Nights page (last night from Health) ---------- */
+:root { --st-awake: #c06a10; --st-rem: #2aa3ba; --st-core: #0b6f84; --st-deep: #23357a; --st-asleep: #0b6f84; }
+@media (prefers-color-scheme: dark) {
+  :root { --st-awake: #f0c27a; --st-rem: #c5f0f8; --st-core: #7fd6e8; --st-deep: #5d7ff0; --st-asleep: #7fd6e8; }
+}
+.nights-ready { margin-top: 16px; padding: 16px; }
+.nr-head, .ne-head { font-size: 18px; font-weight: 500; }
+.nr-text { font-size: 15px; color: var(--muted); margin-top: 2px; }
+.nights-ready .btn-wide { margin-top: 12px; }
+.nights-empty { margin-top: 16px; padding: 16px; }
+.nights-empty p + p { font-size: 15px; color: var(--muted); margin-top: 8px; line-height: 1.5; }
+.nights-actions { margin-top: 4px; }
+.nights-actions .btn-wide { margin-top: 10px; }
+.nights-card { margin-top: 16px; padding: 16px 0 0; text-align: center; overflow: hidden; }
+.nc-kicker { font-size: 14px; color: var(--muted); }
+.nc-big { font: 300 54px/1.15 var(--font); letter-spacing: -0.01em; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.nc-sub { font-size: 15px; color: var(--muted); padding: 0 16px; }
+.nc-note { font-size: 14px; color: var(--warn); margin-top: 4px; }
+.nc-rows { margin-top: 14px; border-top: 1px solid var(--line); text-align: left; }
+.nights-when { font-size: 13px; color: var(--faint); text-align: center; margin-top: 10px; }
+.nights-rows .row .i:not(.chev) { color: var(--accent); }
+
+/* The stage chart: one lane per stage, like the Health app. Positions are set from code. */
+.hyp { padding: 10px 14px 6px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.hyp-lane { display: grid; grid-template-columns: 48px 1fr; align-items: center; height: 30px; }
+.hyp-name { font-size: 13px; color: var(--muted); }
+.hyp-track { position: relative; height: 100%; border-bottom: 1px solid var(--grid); }
+.hyp-line { position: absolute; top: 0; bottom: -1px; width: 1px; background: var(--grid); }
+.hyp-bar { position: absolute; top: 8px; height: 14px; min-width: 2px; border-radius: 3px; }
+.st-awake { background: var(--st-awake); }
+.st-rem { background: var(--st-rem); }
+.st-core { background: var(--st-core); }
+.st-deep { background: var(--st-deep); }
+.st-asleep { background: var(--st-asleep); }
+.hyp-bar.st-asleep { opacity: 0.55; }
+.hyp-axis { position: relative; margin-left: 48px; height: 22px; font-size: 12px; color: var(--muted); }
+.hyp-ticks { position: absolute; inset: 0; }
+.hyp-tick { position: absolute; top: 4px; transform: translateX(-50%); }
+.stage-totals { list-style: none; margin: 10px 0 0; padding: 0; }
+.st-row { display: grid; grid-template-columns: 12px 1fr auto 72px; align-items: center; gap: 12px; min-height: 52px; padding: 6px 14px; border-top: 1px solid var(--line); }
+.st-row:first-child { border-top: 0; }
+.st-swatch { width: 12px; height: 12px; border-radius: 3px; }
+.st-name small { display: block; font-size: 13px; color: var(--muted); }
+.st-share { font-size: 14px; color: var(--muted); }
+.st-min { text-align: right; font-size: 17px; }
+.stage-totals + .text-btn { padding-left: 0; }
+.yours .adv-body .use-btn { display: inline-flex; align-items: center; min-height: 44px; margin-top: 6px; padding: 0 16px; border-radius: 22px; border: 1px solid var(--accent); color: var(--accent); font-size: 15px; font-weight: 500; }
+.yours .adv-body .use-btn:active { background: var(--accent-soft); }
+.yours .adv-body .yours-same { color: var(--accent); font-size: 14px; margin-top: 6px; }
+.paste-box { width: 100%; margin-top: 12px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font: 400 16px/1.4 var(--font); resize: vertical; }
+.mono-ish { font-size: 15px; color: var(--muted); word-break: break-all; }

@@ -1,8 +1,8 @@
 // Offline copy of Ninety. Bump CACHE with every change (same number as APP_VERSION in js/app.js and version.json).
-const CACHE = 'ninety-v6';
+const CACHE = 'ninety-v7';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
-  'js/platform.js', 'js/app.js', 'js/plan.js', 'js/dial.js', 'js/guide.js',
+  'js/platform.js', 'js/app.js', 'js/plan.js', 'js/dial.js', 'js/guide.js', 'js/nights.js', 'js/shortcut.js',
   'fonts/firasans-light.woff', 'fonts/firasans-regular.woff', 'fonts/firasans-medium.woff',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png',
 ];
